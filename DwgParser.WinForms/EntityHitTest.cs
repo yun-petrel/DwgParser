@@ -1,3 +1,4 @@
+// AI生成
 using System.Drawing;
 using DwgParser.Core.Objects;
 using DwgParser.Core.Render;
@@ -32,6 +33,33 @@ internal static class EntityHitTest
         }
         return best;
     }
+
+    /// <summary>
+    /// 框选：与 AutoCAD 一致，window 要求实体包围盒完全落在矩形内，
+    /// crossing 只要求包围盒与矩形相交（近似：包围盒相交即命中）。
+    /// </summary>
+    public static List<DwgEntity> PickWindow(DwgScene scene, Bounds2 rect, bool crossing)
+    {
+        var hits = new List<DwgEntity>();
+        if (!rect.IsFinite) return hits;
+
+        foreach (var e in scene.VisibleEntities)
+        {
+            var b = scene.BoundsOf(e);
+            if (!b.IsFinite) continue;
+            bool hit = crossing ? Overlaps(b, rect) : Encloses(rect, b);
+            if (hit) hits.Add(e);
+        }
+        return hits;
+    }
+
+    private static bool Encloses(Bounds2 outer, Bounds2 inner)
+        => inner.MinX >= outer.MinX && inner.MaxX <= outer.MaxX
+           && inner.MinY >= outer.MinY && inner.MaxY <= outer.MaxY;
+
+    private static bool Overlaps(Bounds2 a, Bounds2 b)
+        => a.MinX <= b.MaxX && a.MaxX >= b.MinX
+           && a.MinY <= b.MaxY && a.MaxY >= b.MinY;
 
     public static double DistanceTo(DwgEntity e, double x, double y)
     {

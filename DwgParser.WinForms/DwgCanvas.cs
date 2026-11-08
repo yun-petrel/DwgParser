@@ -1,3 +1,4 @@
+// AI生成
 using System.Drawing.Drawing2D;
 using DwgParser.Core.Objects;
 
@@ -7,9 +8,13 @@ internal sealed class DwgCanvas : Control
 {
     private const int ClickSlopPx = 4;
     private const int PickTolerancePx = 6;
+    private const int HistoryDepth = 20;
+    private const int WheelMergeMs = 700;
 
     private readonly ViewTransform _view = new();
     private readonly RenderSurface _surface = new();
+    private readonly List<DwgEntity> _selected = new();
+    private readonly List<ViewTransform.ViewState> _history = new();
 
     private DwgScene? _scene;
     private Bitmap? _bitmap;
@@ -17,10 +22,20 @@ internal sealed class DwgCanvas : Control
     private bool _bitmapDirty = true;
     private string? _renderError;
 
+    // 平移：中键拖动（与 AutoCAD 一致），左键不再平移
     private bool _dragging;
     private bool _dragMoved;
     private Point _dragOrigin;
     private Point _dragLast;
+
+    // 框选：左键拖动。右向 = 窗口选择（完全包含），左向 = 交叉选择（相交）
+    private bool _marqueePending;
+    private bool _marqueeActive;
+    private bool _marqueeCrossing;
+    private Point _marqueeStart;
+    private Point _marqueeCurrent;
+
+    private DateTime _lastWheelUtc = DateTime.MinValue;
 
     public DwgCanvas()
     {
@@ -32,7 +47,14 @@ internal sealed class DwgCanvas : Control
         TabStop = true;
     }
 
-    public DwgEntity? Selected { get; private set; }
+    /// <summary>主选（最后一次加入选择集的实体），供属性面板单值编辑使用。</summary>
+    public DwgEntity? Selected => _selected.Count > 0 ? _selected[^1] : null;
+
+    public IReadOnlyList<DwgEntity> SelectedEntities => _selected;
+
+    public int SelectionCount => _selected.Count;
+
+    public bool CanZoomPrevious => _history.Count > 0;
 
     public event EventHandler? SelectionChanged;
 
@@ -57,7 +79,10 @@ internal sealed class DwgCanvas : Control
     public void SetScene(DwgScene? scene)
     {
         _scene = scene;
-        Selected = null;
+        _selected.Clear();
+        _history.Clear();
+        _marqueePending = false;
+        _marqueeActive = false;
         _bitmapDirty = true;
         if (scene != null)
         {
@@ -79,6 +104,7 @@ internal sealed class DwgCanvas : Control
     {
         if (_scene == null) return;
         var b = _scene.Bounds;
+        PushViewSnapshot();
         _view.Fit(b.MinX, b.MinY, b.MaxX, b.MaxY, ClientSize.Width, ClientSize.Height);
         OnViewChanged();
     }
@@ -86,28 +112,118 @@ internal sealed class DwgCanvas : Control
     public void ZoomToSelection()
     {
         if (_scene == null) return;
-        if (Selected == null) { FitToDrawing(); return; }
-        var b = _scene.BoundsOf(Selected);
-        if (!b.IsFinite) { FitToDrawing(); return; }
-        _view.CenterOn(b.MinX, b.MinY, b.MaxX, b.MaxY);
+        if (_selected.Count == 0)
+        {
+            FitToDrawing();
+            return;
+        }
+
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+        bool any = false;
+        foreach (var e in _selected)
+        {
+            var b = _scene.BoundsOf(e);
+            if (!b.IsFinite) continue;
+            any = true;
+            minX = Math.Min(minX, b.MinX);
+            minY = Math.Min(minY, b.MinY);
+            maxX = Math.Max(maxX, b.MaxX);
+            maxY = Math.Max(maxY, b.MaxY);
+        }
+        if (!any)
+        {
+            FitToDrawing();
+            return;
+        }
+
+        PushViewSnapshot();
+        _view.CenterOn(minX, minY, maxX, maxY);
         OnViewChanged();
     }
 
     public void ZoomBy(double factor)
     {
         if (_scene == null) return;
+        PushViewSnapshot();
         _view.ZoomAt(ClientSize.Width / 2.0, ClientSize.Height / 2.0, factor);
+        OnViewChanged();
+    }
+
+    public void PushViewSnapshot()
+    {
+        var state = _view.Capture();
+        if (!double.IsFinite(state.Scale) || state.Scale <= 0) return;
+        if (_history.Count > 0)
+        {
+            var last = _history[^1];
+            if (last.MinX == state.MinX && last.MinY == state.MinY && last.Scale == state.Scale)
+                return;
+        }
+        _history.Add(state);
+        if (_history.Count > HistoryDepth) _history.RemoveAt(0);
+    }
+
+    /// <summary>滚轮连续滚动合并为一次历史记录，避免每格步进都占一格 ZOOM P。</summary>
+    private void PushViewSnapshotThrottled()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastWheelUtc).TotalMilliseconds < WheelMergeMs) return;
+        _lastWheelUtc = now;
+        PushViewSnapshot();
+    }
+
+    public void ZoomPrevious()
+    {
+        if (_history.Count == 0) return;
+        var state = _history[^1];
+        _history.RemoveAt(_history.Count - 1);
+        _view.Restore(state);
         OnViewChanged();
     }
 
     public void SelectEntity(DwgEntity? entity)
     {
-        if (ReferenceEquals(Selected, entity)) return;
-        Selected = entity;
+        if (entity == null)
+        {
+            ClearSelection();
+            return;
+        }
+        ApplySelection(new List<DwgEntity>(1) { entity });
+    }
+
+    public void SelectEntities(IReadOnlyList<DwgEntity> entities, bool additive)
+    {
+        var next = additive ? new List<DwgEntity>(_selected) : new List<DwgEntity>();
+        foreach (var e in entities)
+            if (!next.Contains(e))
+                next.Add(e);
+        ApplySelection(next);
+    }
+
+    public void ClearSelection() => ApplySelection(new List<DwgEntity>());
+
+    private void ApplySelection(List<DwgEntity> next)
+    {
+        if (next.Count == _selected.Count)
+        {
+            bool same = true;
+            for (int i = 0; i < next.Count; i++)
+            {
+                if (!ReferenceEquals(next[i], _selected[i]))
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+
+        _selected.Clear();
+        _selected.AddRange(next);
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         Invalidate();
     }
-
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -125,6 +241,7 @@ internal sealed class DwgCanvas : Control
         if (_renderError != null) DrawHint(g, "渲染失败：" + _renderError, Color.Salmon);
 
         DrawSelection(g);
+        DrawMarquee(g);
     }
 
     private void DrawHint(Graphics g, string text, Color color)
@@ -167,39 +284,78 @@ internal sealed class DwgCanvas : Control
 
     private void DrawSelection(Graphics g)
     {
-        if (_scene == null || Selected == null) return;
-        var b = _scene.BoundsOf(Selected);
-        if (!b.IsFinite) return;
+        if (_scene == null || _selected.Count == 0) return;
 
-        float x0 = (float)_view.ScreenX(b.MinX), x1 = (float)_view.ScreenX(b.MaxX);
-        float y0 = (float)_view.ScreenY(b.MaxY), y1 = (float)_view.ScreenY(b.MinY);
-        if (x1 < x0) (x0, x1) = (x1, x0);
-        if (y1 < y0) (y0, y1) = (y1, y0);
-
-        var rect = RectangleF.FromLTRB(x0 - 3, y0 - 3, x1 + 3, y1 + 3);
-        using var pen = new Pen(Color.FromArgb(255, 140, 0), 1.5f)
+        using var primaryPen = new Pen(Color.FromArgb(255, 140, 0), 1.5f)
         {
             DashStyle = DashStyle.Custom,
             DashPattern = new[] { 5f, 3f }
         };
-        g.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
-
+        using var secondaryPen = new Pen(Color.FromArgb(120, 210, 255), 1f)
+        {
+            DashStyle = DashStyle.Dot
+        };
         using var font = new Font(Font.FontFamily, 8f);
         using var textBrush = new SolidBrush(Color.FromArgb(255, 200, 120));
         using var backBrush = new SolidBrush(Color.FromArgb(170, 0, 0, 0));
-        string label = $"{Selected.Kind} 0x{Selected.Handle:X}";
-        var size = g.MeasureString(label, font);
-        float ly = rect.Y - size.Height - 2;
-        if (ly < 0) ly = rect.Bottom + 2;
-        g.FillRectangle(backBrush, rect.X, ly, size.Width + 4, size.Height);
-        g.DrawString(label, font, textBrush, rect.X + 2, ly);
+
+        for (int i = 0; i < _selected.Count; i++)
+        {
+            var entity = _selected[i];
+            var b = _scene.BoundsOf(entity);
+            if (!b.IsFinite) continue;
+
+            float x0 = (float)_view.ScreenX(b.MinX), x1 = (float)_view.ScreenX(b.MaxX);
+            float y0 = (float)_view.ScreenY(b.MaxY), y1 = (float)_view.ScreenY(b.MinY);
+            if (x1 < x0) (x0, x1) = (x1, x0);
+            if (y1 < y0) (y0, y1) = (y1, y0);
+
+            bool primary = i == _selected.Count - 1;
+            var rect = RectangleF.FromLTRB(x0 - 3, y0 - 3, x1 + 3, y1 + 3);
+            g.DrawRectangle(primary ? primaryPen : secondaryPen,
+                            rect.X, rect.Y, rect.Width, rect.Height);
+
+            if (!primary) continue;
+
+            string label = $"{entity.Kind} 0x{entity.Handle:X}";
+            if (_selected.Count > 1) label += $"  (+{_selected.Count - 1})";
+            var size = g.MeasureString(label, font);
+            float ly = rect.Y - size.Height - 2;
+            if (ly < 0) ly = rect.Bottom + 2;
+            g.FillRectangle(backBrush, rect.X, ly, size.Width + 4, size.Height);
+            g.DrawString(label, font, textBrush, rect.X + 2, ly);
+        }
     }
 
+    private void DrawMarquee(Graphics g)
+    {
+        if (!_marqueeActive) return;
+
+        int x0 = Math.Min(_marqueeStart.X, _marqueeCurrent.X);
+        int y0 = Math.Min(_marqueeStart.Y, _marqueeCurrent.Y);
+        int w = Math.Abs(_marqueeCurrent.X - _marqueeStart.X);
+        int h = Math.Abs(_marqueeCurrent.Y - _marqueeStart.Y);
+        if (w < 1 || h < 1) return;
+
+        // AutoCAD 约定：窗口选择（右向）实线蓝，交叉选择（左向）虚线绿
+        Color line = _marqueeCrossing
+            ? Color.FromArgb(140, 220, 140)
+            : Color.FromArgb(130, 175, 255);
+
+        using var pen = new Pen(line, 1f)
+        {
+            DashStyle = _marqueeCrossing ? DashStyle.Dash : DashStyle.Solid
+        };
+        using var fill = new SolidBrush(Color.FromArgb(28, line));
+        g.FillRectangle(fill, x0, y0, w, h);
+        g.DrawRectangle(pen, x0, y0, w, h);
+    }
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
         if (_scene == null) return;
+        PushViewSnapshotThrottled();
         _view.ZoomAt(e.X, e.Y, e.Delta > 0 ? 1.2 : 1 / 1.2);
         OnViewChanged();
     }
@@ -209,13 +365,29 @@ internal sealed class DwgCanvas : Control
         base.OnMouseDown(e);
         Focus();
         if (_scene == null) return;
-        if (e.Button is MouseButtons.Left or MouseButtons.Middle)
+
+        if (e.Button == MouseButtons.Middle)
         {
+            // AutoCAD：双击滚轮 = 缩放到图幅（Zoom Extents）
+            if (e.Clicks >= 2)
+            {
+                FitToDrawing();
+                return;
+            }
             _dragging = true;
             _dragMoved = false;
             _dragOrigin = e.Location;
             _dragLast = e.Location;
             Cursor = Cursors.SizeAll;
+            return;
+        }
+
+        if (e.Button == MouseButtons.Left)
+        {
+            _marqueePending = true;
+            _marqueeActive = false;
+            _marqueeStart = e.Location;
+            _marqueeCurrent = e.Location;
         }
     }
 
@@ -229,43 +401,128 @@ internal sealed class DwgCanvas : Control
             CursorMoved?.Invoke(this, (wx, wy));
         }
 
-        if (!_dragging) return;
-
-        int dx = e.X - _dragLast.X, dy = e.Y - _dragLast.Y;
-        _dragLast = e.Location;
-
-        if (!_dragMoved
-            && Math.Abs(e.X - _dragOrigin.X) + Math.Abs(e.Y - _dragOrigin.Y) >= ClickSlopPx)
+        if (_dragging)
         {
-            _dragMoved = true;
-            dx = e.X - _dragOrigin.X;
-            dy = e.Y - _dragOrigin.Y;
+            int dx = e.X - _dragLast.X, dy = e.Y - _dragLast.Y;
+            _dragLast = e.Location;
+
+            if (!_dragMoved
+                && Math.Abs(e.X - _dragOrigin.X) + Math.Abs(e.Y - _dragOrigin.Y) >= ClickSlopPx)
+            {
+                _dragMoved = true;
+                dx = e.X - _dragOrigin.X;
+                dy = e.Y - _dragOrigin.Y;
+            }
+
+            if (_dragMoved && (dx != 0 || dy != 0))
+            {
+                _view.PanPixels(dx, dy);
+                OnViewChanged();
+            }
+            return;
         }
 
-        if (_dragMoved && (dx != 0 || dy != 0))
+        if (!_marqueePending) return;
+
+        _marqueeCurrent = e.Location;
+        if (!_marqueeActive
+            && Math.Abs(e.X - _marqueeStart.X) + Math.Abs(e.Y - _marqueeStart.Y) >= ClickSlopPx)
         {
-            _view.PanPixels(dx, dy);
-            OnViewChanged();
+            _marqueeActive = true;
+            _marqueeCrossing = e.X < _marqueeStart.X;
+            Cursor = Cursors.Cross;
         }
+        if (_marqueeActive) Invalidate();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (!_dragging) return;
-        _dragging = false;
+
+        if (e.Button == MouseButtons.Middle)
+        {
+            if (_dragging)
+            {
+                _dragging = false;
+                _dragMoved = false;
+            }
+            Cursor = Cursors.Default;
+            return;
+        }
+
+        if (e.Button != MouseButtons.Left) return;
+
+        bool wasPending = _marqueePending;
+        bool wasActive = _marqueeActive;
+        _marqueePending = false;
+        _marqueeActive = false;
         Cursor = Cursors.Default;
 
-        if (!_dragMoved && e.Button == MouseButtons.Left)
-            PickAt(e.X, e.Y);
+        bool additive = (ModifierKeys & (Keys.Shift | Keys.Control)) != 0;
+
+        if (wasActive)
+        {
+            CommitMarquee(additive);
+            Invalidate();
+            return;
+        }
+
+        if (wasPending) PickAt(e.X, e.Y, additive);
     }
 
-    public void PickAt(int screenX, int screenY)
+    private void CommitMarquee(bool additive)
+    {
+        if (_scene == null) return;
+
+        int x0 = Math.Min(_marqueeStart.X, _marqueeCurrent.X);
+        int x1 = Math.Max(_marqueeStart.X, _marqueeCurrent.X);
+        int y0 = Math.Min(_marqueeStart.Y, _marqueeCurrent.Y);
+        int y1 = Math.Max(_marqueeStart.Y, _marqueeCurrent.Y);
+        if (x1 - x0 < 1 || y1 - y0 < 1) return;
+
+        // 屏幕 Y 向下，世界 Y 向上，故上下角点要互换
+        var (wxA, wyA) = _view.ToWorld(x0, y0);
+        var (wxB, wyB) = _view.ToWorld(x1, y1);
+        var rect = new Bounds2(Math.Min(wxA, wxB), Math.Min(wyA, wyB),
+                               Math.Max(wxA, wxB), Math.Max(wyA, wyB));
+
+        var hits = EntityHitTest.PickWindow(_scene, rect, _marqueeCrossing);
+        SelectEntities(hits, additive);
+    }
+
+    public void PickAt(int screenX, int screenY, bool additive = false)
     {
         if (_scene == null) return;
         var (wx, wy) = _view.ToWorld(screenX, screenY);
         double tolerance = PickTolerancePx / Math.Max(_view.Scale, 1e-9);
-        SelectEntity(EntityHitTest.Pick(_scene, wx, wy, tolerance));
+        var hit = EntityHitTest.Pick(_scene, wx, wy, tolerance);
+        if (hit == null)
+        {
+            if (!additive) ClearSelection();
+            return;
+        }
+        SelectEntities(new List<DwgEntity>(1) { hit }, additive);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape)
+        {
+            if (_marqueeActive || _marqueePending)
+            {
+                _marqueeActive = false;
+                _marqueePending = false;
+                Cursor = Cursors.Default;
+                Invalidate();
+                return true;
+            }
+            if (_selected.Count > 0)
+            {
+                ClearSelection();
+                return true;
+            }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void OnResize(EventArgs e)

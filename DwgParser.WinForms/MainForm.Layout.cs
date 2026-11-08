@@ -1,3 +1,4 @@
+// AI生成
 namespace DwgParser.WinForms;
 
 internal sealed partial class MainForm
@@ -32,7 +33,7 @@ internal sealed partial class MainForm
         _entityList.Dock = DockStyle.Fill;
         _entityList.View = View.Details;
         _entityList.FullRowSelect = true;
-        _entityList.MultiSelect = false;
+        _entityList.MultiSelect = true;
         _entityList.HideSelection = false;
         _entityList.Columns.Add("句柄", 90);
         _entityList.Columns.Add("类型", 110);
@@ -126,6 +127,7 @@ internal sealed partial class MainForm
         view.DropDownItems.Add(Item("放大", Keys.Control | Keys.Oemplus, (_, _) => _canvas.ZoomBy(1.25)));
         view.DropDownItems.Add(Item("缩小", Keys.Control | Keys.OemMinus, (_, _) => _canvas.ZoomBy(1 / 1.25)));
         view.DropDownItems.Add(Item("缩放到选中实体", Keys.Control | Keys.D1, (_, _) => _canvas.ZoomToSelection()));
+        view.DropDownItems.Add(Item("上一视图", Keys.Control | Keys.Shift | Keys.Z, (_, _) => _canvas.ZoomPrevious()));
         view.DropDownItems.Add(new ToolStripSeparator());
         _miDark = new ToolStripMenuItem("深底（黑底白线）") { CheckOnClick = true };
         _miDark.CheckedChanged += (_, _) => SetDark(_miDark.Checked);
@@ -149,6 +151,7 @@ internal sealed partial class MainForm
         _toolbar.Items.Add(ToolButton("缩小", (_, _) => _canvas.ZoomBy(1 / 1.25)));
         _toolbar.Items.Add(ToolButton("放大", (_, _) => _canvas.ZoomBy(1.25)));
         _toolbar.Items.Add(ToolButton("缩放到选中", (_, _) => _canvas.ZoomToSelection()));
+        _toolbar.Items.Add(ToolButton("上一视图", (_, _) => _canvas.ZoomPrevious()));
         _toolbar.Items.Add(new ToolStripSeparator());
 
         _btnDark = new ToolStripButton("深底") { CheckOnClick = true, DisplayStyle = ToolStripItemDisplayStyle.Text };

@@ -1,3 +1,4 @@
+// AI生成
 using System.Globalization;
 
 namespace DwgParser.WinForms;
@@ -6,6 +7,8 @@ internal sealed class ViewTransform
 {
     private const double MinScale = 1e-9;
     private const double MaxScale = 1e12;
+
+    public readonly record struct ViewState(double MinX, double MinY, double Scale);
 
     public double MinX { get; private set; }
 
@@ -86,6 +89,18 @@ internal sealed class ViewTransform
     {
         MinX -= dxPixels / Scale;
         MinY += dyPixels / Scale;
+    }
+
+    public ViewState Capture() => new(MinX, MinY, Scale);
+
+    public void Restore(ViewState state)
+    {
+        if (!double.IsFinite(state.MinX) || !double.IsFinite(state.MinY)
+            || !double.IsFinite(state.Scale) || state.Scale <= 0)
+            return;
+        Scale = Math.Clamp(state.Scale, MinScale, MaxScale);
+        MinX = state.MinX;
+        MinY = state.MinY;
     }
 
     public void CenterOn(double minX, double minY, double maxX, double maxY, double marginFraction = 0.15)

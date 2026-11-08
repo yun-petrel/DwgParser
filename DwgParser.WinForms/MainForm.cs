@@ -1,3 +1,4 @@
+// AI生成
 using DwgParser.Core;
 using DwgParser.Core.Format;
 using DwgParser.Core.Objects;
@@ -7,6 +8,12 @@ namespace DwgParser.WinForms;
 internal sealed partial class MainForm : Form
 {
     private const int MaxListRows = 20000;
+
+    /// <summary>多选时属性面板最多列出的摘要行数，避免一次框选几万实体时卡住 UI。</summary>
+    private const int MaxMultiSummaryRows = 200;
+
+    /// <summary>画布选择回填到左侧列表的最大条目数；超出部分不再逐项高亮。</summary>
+    private const int MaxListSelectionSync = 500;
 
     private readonly DwgCanvas _canvas = new();
     private readonly ListView _entityList = new();
@@ -57,8 +64,12 @@ internal sealed partial class MainForm : Form
         _entityList.SelectedIndexChanged += (_, _) =>
         {
             if (_syncingList || _scene == null) return;
-            int i = _entityList.SelectedIndices.Count > 0 ? _entityList.SelectedIndices[0] : -1;
-            _canvas.SelectEntity(i >= 0 && i < _scene.AllEntities.Count ? _scene.AllEntities[i] : null);
+            var all = _scene.AllEntities;
+            var picked = new List<DwgEntity>(_entityList.SelectedIndices.Count);
+            foreach (int i in _entityList.SelectedIndices)
+                if (i >= 0 && i < all.Count)
+                    picked.Add(all[i]);
+            _canvas.SelectEntities(picked, false);
         };
 
 
@@ -152,14 +163,36 @@ internal sealed partial class MainForm : Form
     private void RefreshProperties()
     {
         _propGrid.Rows.Clear();
-        var e = _canvas.Selected;
-        if (_scene == null || e == null)
+        var selection = _canvas.SelectedEntities;
+        if (_scene == null || selection.Count == 0)
         {
             _rows = new List<PropRow>();
-            _propHeader.Text = "未选中实体（在画布上单击，或从左侧列表选择）";
+            _propHeader.Text = "未选中实体（在画布上单击或左键框选，或从左侧列表选择）";
             return;
         }
 
+        if (selection.Count > 1)
+        {
+            _rows = new List<PropRow>();
+            _propHeader.Text = $"已选 {selection.Count} 个实体 —— 多选为只读摘要，单击单个实体可编辑属性";
+            int shown = 0;
+            foreach (var multi in selection)
+            {
+                if (shown >= MaxMultiSummaryRows) break;
+                int idx = _propGrid.Rows.Add($"{multi.Kind}  0x{multi.Handle:X6}",
+                    $"{_scene.LayerNameOf(multi.LayerHandle)}  色{multi.ColorIndex}");
+                _propGrid.Rows[idx].Cells[1].ReadOnly = true;
+                shown++;
+            }
+            if (selection.Count > shown)
+            {
+                int extra = _propGrid.Rows.Add("…", $"另有 {selection.Count - shown} 个未列出");
+                _propGrid.Rows[extra].Cells[1].ReadOnly = true;
+            }
+            return;
+        }
+
+        var e = selection[^1];
         _rows = EntityInspector.Build(e, _scene);
         _propHeader.Text = $"{e.Kind}  句柄 0x{e.Handle:X}  —— 改值后视图立即重绘";
         foreach (var row in _rows)
@@ -195,8 +228,9 @@ internal sealed partial class MainForm : Form
         string filter = _activeLayer is { } only ? $"  只看图层「{_scene.LayerNameOf(only)}」" : "";
         string diag = _scene.Document.Diagnostics.Count > 0
             ? $"  诊断 {_scene.Document.Diagnostics.Count} 条" : "";
+        string selected = _canvas.SelectionCount > 0 ? $"  已选 {_canvas.SelectionCount}" : "";
         _statusFile.Text = $"{Exporters.Describe(_scene)}  实体 {_scene.VisibleEntities.Count}/{_scene.AllEntities.Count}"
-            + (hidden > 0 ? $"  隐藏图层 {hidden}" : "") + filter + diag;
+            + (hidden > 0 ? $"  隐藏图层 {hidden}" : "") + filter + diag + selected;
         _statusView.Text = _canvas.View.Describe();
     }
 
@@ -204,22 +238,32 @@ internal sealed partial class MainForm : Form
     {
         SyncListSelection();
         RefreshProperties();
+        RefreshStatus();
     }
 
     private void SyncListSelection()
     {
         if (_syncingList || _scene == null) return;
-        var sel = _canvas.Selected;
+        var sel = _canvas.SelectedEntities;
         _syncingList = true;
         try
         {
             _entityList.SelectedItems.Clear();
-            if (sel == null) return;
-            int idx = _scene.IndexOfEntity(sel);
-            if (idx >= 0 && idx < _entityList.Items.Count)
+            if (sel.Count == 0) return;
+
+            var items = _entityList.Items;
+            int synced = 0;
+            foreach (var entity in sel)
             {
-                _entityList.Items[idx].Selected = true;
-                _entityList.Items[idx].EnsureVisible();
+                int idx = _scene.IndexOfEntity(entity);
+                if (idx >= 0 && idx < items.Count)
+                {
+                    items[idx].Selected = true;
+                    if (synced == 0) items[idx].EnsureVisible();
+                    synced++;
+                }
+                // 大框选（上万实体）不做全量回填，前若干项足以提示用户
+                if (synced >= MaxListSelectionSync) break;
             }
         }
         finally
