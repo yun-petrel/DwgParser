@@ -52,6 +52,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 REPO = ""
@@ -62,8 +63,11 @@ GATE_DIR = ""
 ENV = {}
 RESULTS = []
 JOBS = 8
+LOCK = threading.Lock()
 
 FAST_GATES = ["G1", "G2", "G3", "G4", "G7", "G11", "G12"]
+# 门级并行簇：产物文件名互不重叠、不争用 dotnet 构建/运行目录
+PARALLEL_GATES = ["G2", "G3", "G4", "G5", "G6", "G8", "G9", "G10", "G11"]
 
 
 # --------------------------------------------------------------------------
@@ -86,8 +90,9 @@ def prepare_env():
 
 
 def add(gate, status, detail):
-    RESULTS.append((gate, status, detail))
-    print("[{0}] {1}  {2}".format(status, gate, detail), flush=True)
+    with LOCK:
+        RESULTS.append((gate, status, detail))
+        print("[{0}] {1}  {2}".format(status, gate, detail), flush=True)
 
 
 def sha256(path):
@@ -687,6 +692,34 @@ GATES = {
     "G9": gate_g9, "G10": gate_g10, "G11": gate_g11, "G12": gate_g12,
 }
 
+
+def _run_scheduled(selected):
+    """两级并行：G1 独占构建 → 无争用门并行 → G7/G12 串行收尾。
+
+    判据与全串行完全一致：门之间只共享只读的 fixture 与基线文件，
+    可写产物按门名/后缀严格分区（.json/.svg/.conv.dwg/.g11.pngL/.g8.<ver>.*/g9*/g10*）。
+    """
+    head = [g for g in selected if g not in PARALLEL_GATES]
+    body = [g for g in selected if g in PARALLEL_GATES]
+
+    # G1（构建）与 G7/G12（dotnet run）必须独占，其余按 PARALLEL_GATES 并行
+    build = [g for g in head if g == "G1"]
+    others = [g for g in head if g != "G1"]
+    for name in build:
+        GATES[name]()
+
+    if body:
+        workers = max(1, min(JOBS, len(body)))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(lambda n: GATES[n](), body))
+        else:
+            for name in body:
+                GATES[name]()
+
+    for name in others:
+        GATES[name]()
+
 GATE_DESC = {
     "G1": "构建 0 警告 0 错误",
     "G2": "JSON 结构快照=基线",
@@ -718,6 +751,8 @@ def main(argv=None):
                         help="把结果写成 JSON 报告（CI/agent 消费）")
     parser.add_argument("--jobs", type=int, default=0,
                         help="G8 并行路数，默认 8（1=等价串行；上限 min(16, CPU)）")
+    parser.add_argument("--serial", action="store_true",
+                        help="关闭门级并行，退回全串行（用于对照/排查资源争用）")
     args = parser.parse_args(argv)
 
     REPO = os.path.abspath(args.repo) if args.repo else os.path.abspath(
@@ -762,14 +797,21 @@ def main(argv=None):
     print("cli    : " + CLI + ("" if os.path.exists(CLI) else "  (未构建)"))
     print("tests  : " + TESTS_EXE + ("" if os.path.exists(TESTS_EXE) else "  (未构建)"))
     print("gates  : " + ",".join(selected))
-    print("jobs   : {0}（G8 并行路数）".format(JOBS))
+    print("jobs   : {0}（G8 并行路数）  调度: {1}".format(
+        JOBS, "全串行" if args.serial else "门级并行"))
     print("-" * 72, flush=True)
 
     t0 = time.time()
-    for name in selected:
-        GATES[name]()
+    if args.serial:
+        for name in selected:
+            GATES[name]()
+    else:
+        _run_scheduled(selected)
 
     elapsed = time.time() - t0
+    # 并行执行会让结果到达顺序变化；统一按门序重排，保证输出与 JSON 稳定可比
+    order = {name: i for i, name in enumerate(GATES)}
+    RESULTS.sort(key=lambda r: order.get(r[0], 99))
     print("-" * 72)
     passed = sum(1 for _g, s, _d in RESULTS if s == "PASS")
     total = len(RESULTS)
