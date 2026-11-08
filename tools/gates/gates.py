@@ -64,8 +64,11 @@ ENV = {}
 RESULTS = []
 JOBS = 8
 LOCK = threading.Lock()
+TIMINGS = {}
 
 FAST_GATES = ["G1", "G2", "G3", "G4", "G7", "G11", "G12"]
+# CI 档：只含零外部 fixture 依赖的门（干净机器/无外网/项目外源图缺失时仍可跑）
+CI_GATES = ["G1", "G5", "G6", "G7"]
 # 门级并行簇：产物文件名互不重叠、不争用 dotnet 构建/运行目录
 PARALLEL_GATES = ["G2", "G3", "G4", "G5", "G6", "G8", "G9", "G10", "G11"]
 
@@ -693,6 +696,23 @@ GATES = {
 }
 
 
+def _run_one(name):
+    """跑单门并记录耗时（并行/串行均准确，供汇总与 JSON 消费）。"""
+    t = time.time()
+    GATES[name]()
+    with LOCK:
+        TIMINGS[name] = round(time.time() - t, 2)
+
+
+def fixture_status():
+    """返回 (fixture 总数, 源文件缺失的 stem 列表)。用于启动预检与 CI 档判断。"""
+    fx = fixtures()
+    if fx is None:
+        return None, []
+    miss = [str(f.get("stem")) for f in fx if not os.path.exists(src_of(f))]
+    return len(fx), miss
+
+
 def _run_scheduled(selected):
     """两级并行：G1 独占构建 → 无争用门并行 → G7/G12 串行收尾。
 
@@ -706,19 +726,19 @@ def _run_scheduled(selected):
     build = [g for g in head if g == "G1"]
     others = [g for g in head if g != "G1"]
     for name in build:
-        GATES[name]()
+        _run_one(name)
 
     if body:
         workers = max(1, min(JOBS, len(body)))
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                list(pool.map(lambda n: GATES[n](), body))
+                list(pool.map(_run_one, body))
         else:
             for name in body:
-                GATES[name]()
+                _run_one(name)
 
     for name in others:
-        GATES[name]()
+        _run_one(name)
 
 GATE_DESC = {
     "G1": "构建 0 警告 0 错误",
@@ -774,14 +794,17 @@ def main(argv=None):
         for name in GATES:
             print("  {0:4s} {1}".format(name, GATE_DESC.get(name, "")))
         print("档位：")
-        print("  all   G1..G12 全量（约 136s）")
-        print("  fast  " + ",".join(FAST_GATES) + "（约 50s）")
+        print("  all   G1..G12 全量（门级并行约 31s）")
+        print("  fast  " + ",".join(FAST_GATES) + "（约 30s）")
+        print("  ci    " + ",".join(CI_GATES) + "（零外部 fixture 依赖）")
         return 0
 
     if sel == "all":
         selected = list(GATES)
     elif sel == "fast":
         selected = list(FAST_GATES)
+    elif sel == "ci":
+        selected = list(CI_GATES)
     else:
         selected = [g.strip().upper() for g in args.gate.split(",") if g.strip()]
         unknown = [g for g in selected if g not in GATES]
@@ -799,12 +822,19 @@ def main(argv=None):
     print("gates  : " + ",".join(selected))
     print("jobs   : {0}（G8 并行路数）  调度: {1}".format(
         JOBS, "全串行" if args.serial else "门级并行"))
+    n_fx, miss = fixture_status()
+    if n_fx is None:
+        print("fixtures: manifest 缺失")
+    elif miss:
+        print("fixtures: {0} 个，源缺失 {1} 个（{2}）".format(n_fx, len(miss), ", ".join(miss)))
+    else:
+        print("fixtures: {0} 个，源全部就位".format(n_fx))
     print("-" * 72, flush=True)
 
     t0 = time.time()
     if args.serial:
         for name in selected:
-            GATES[name]()
+            _run_one(name)
     else:
         _run_scheduled(selected)
 
@@ -816,6 +846,10 @@ def main(argv=None):
     passed = sum(1 for _g, s, _d in RESULTS if s == "PASS")
     total = len(RESULTS)
     print("{0}/{1} PASS，耗时 {2:.1f}s".format(passed, total, elapsed))
+    if TIMINGS:
+        seq = [g for g in GATES if g in TIMINGS]
+        print("门耗时: " + " | ".join(
+            "{0} {1:.1f}s".format(g, TIMINGS[g]) for g in seq))
     hard = [(g, s, d) for g, s, d in RESULTS if s in ("FAIL", "BLOCKED")]
     for g, s, d in hard:
         print("  {0} {1}: {2}".format(s, g, d))
@@ -830,6 +864,7 @@ def main(argv=None):
             "passed": passed,
             "total": total,
             "elapsed_sec": round(elapsed, 2),
+            "timings": {g: TIMINGS[g] for g in GATES if g in TIMINGS},
             "exit_code": 0 if not hard else 1,
         }
         try:
