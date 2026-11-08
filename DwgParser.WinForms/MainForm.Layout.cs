@@ -17,6 +17,7 @@ internal sealed partial class MainForm
     private ToolStripComboBox _cbColor = null!;
     private ToolStripComboBox _cbLayerTo = null!;
     private ToolStripButton _btnHistory = null!;
+    private ToolStripStatusLabel _statusCoords = null!;
     private readonly List<ulong> _layerTargetHandles = new();
 
     /// <summary>下拉项文案；索引 0 = ByLayer(256)，其余索引即 ACI 序号。</summary>
@@ -278,9 +279,18 @@ internal sealed partial class MainForm
         _status = new StatusStrip();
         _statusFile.Spring = true;
         _statusFile.TextAlign = ContentAlignment.MiddleLeft;
+
+        // 固定宽度：坐标数字位数会变，不定宽的话状态栏每次都得重新布局，视觉上在跳
+        _statusCoords.AutoSize = false;
+        _statusCoords.Width = 190;
+        _statusCoords.TextAlign = ContentAlignment.MiddleLeft;
+        _statusCoords.Text = CoordPlaceholder;
+        _statusCoords.ToolTipText = "光标处的图纸坐标（X, Y），与 AutoCAD 状态栏同义";
+
         _statusCursor.AutoSize = true;
         _statusView.AutoSize = true;
         _status.Items.Add(_statusFile);
+        _status.Items.Add(_statusCoords);
         _status.Items.Add(_statusCursor);
         _status.Items.Add(_statusView);
     }

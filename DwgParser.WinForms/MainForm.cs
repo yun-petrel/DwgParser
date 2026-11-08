@@ -1,4 +1,5 @@
 // AI生成
+using System.Globalization;
 using DwgParser.Core;
 using DwgParser.Core.Format;
 using DwgParser.Core.Objects;
@@ -8,6 +9,12 @@ namespace DwgParser.WinForms;
 internal sealed partial class MainForm : Form
 {
     private const int MaxListRows = 20000;
+
+    /// <summary>坐标位在光标尚未进入画布时的占位，避免被误读成真实坐标 0,0。</summary>
+    private const string CoordPlaceholder = "--";
+
+    /// <summary>坐标位刷新节流（毫秒）：125Hz 鼠标每秒数百次 MouseMove。</summary>
+    private long _lastCoordMs;
 
     /// <summary>多选时属性面板最多列出的摘要行数，避免一次框选几万实体时卡住 UI。</summary>
     private const int MaxMultiSummaryRows = 200;
@@ -56,12 +63,26 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// 状态栏坐标位。与 AutoCAD 一致：坐标常驻、不被一次性提示挤掉——
+    /// 此前两者共用 _statusCursor，鼠标一动就把「面积/已撤销」这类提示冲没了。
+    /// 16ms 节流：125Hz 鼠标每秒数百次 MouseMove，每次格式化再改文本会让状态栏持续重绘。
+    /// </summary>
+    private void OnCursorMoved(object? sender, (double X, double Y) p)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastCoordMs < 16) return;
+        _lastCoordMs = now;
+
+        _statusCoords.Text = string.Format(
+            CultureInfo.InvariantCulture, "{0:0.####}, {1:0.####}", p.X, p.Y);
+    }
+
     private void WireEvents()
     {
         _canvas.SelectionChanged += (_, _) => OnSelectionChanged();
         _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
-        _canvas.CursorMoved += (_, p) => _statusCursor.Text =
-            string.Format("X = {0:0.####}   Y = {1:0.####}", p.X, p.Y);
+        _canvas.CursorMoved += OnCursorMoved;
         _canvas.ViewChanged += (_, _) => _statusView.Text = _canvas.View.Describe();
 
         _entityList.SelectedIndexChanged += (_, _) =>
@@ -358,6 +379,7 @@ internal sealed partial class MainForm : Form
         {
             var scene = DwgScene.Load(path);
             ResetEditHistory(); // 旧图的实体引用不能留到新图
+            _statusCoords.Text = CoordPlaceholder; // 旧图坐标读数同样要清，否则新图还没动鼠标就显示着上一张图的坐标
             _scene = scene;
             _canvas.SetScene(scene);
             RefreshEntityList();
