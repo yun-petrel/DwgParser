@@ -1,3 +1,4 @@
+// AI生成
 ﻿using DwgParser.Core.Objects;
 
 using DwgParser.Core.Render;
@@ -22,6 +23,12 @@ public sealed partial class FrameRenderer
 
     public bool DarkBackground { get; set; }
 
+    /// <summary>锁定层句柄集合；null 表示不淡化（CLI / SVG / 导出路径的默认值）。</summary>
+    internal IReadOnlySet<ulong>? LockedLayers { get; set; }
+
+    /// <summary>锁定层淡化百分比（LAYLOCKFADECTL），0 表示关闭淡化。</summary>
+    internal int LockFadePercent { get; set; } = 50;
+
     private RenderContext? _ctx;
 
     internal DrawViewport LastPassViewport { get; private set; }
@@ -38,7 +45,12 @@ public sealed partial class FrameRenderer
         var buffer = new PixelBuffer(width, height);
         _layerColors = walk.LayerColors;
         _walk = walk;
-        _ctx = new RenderContext(walk) { DarkBackground = DarkBackground };
+        _ctx = new RenderContext(walk)
+        {
+            DarkBackground = DarkBackground,
+            LockedLayers = LockedLayers,
+            LockFadePercent = LockFadePercent
+        };
         RenderInk.DarkBackground = DarkBackground;
         if (DarkBackground) buffer.Clear(0, 0, 0);
         _blockContents = BuildBlockContents(walk);
@@ -365,7 +377,12 @@ public sealed partial class FrameRenderer
     {
         _layerColors = walk.LayerColors;
         _walk = walk;
-        _ctx = new RenderContext(walk) { DarkBackground = DarkBackground };
+        _ctx = new RenderContext(walk)
+        {
+            DarkBackground = DarkBackground,
+            LockedLayers = LockedLayers,
+            LockFadePercent = LockFadePercent
+        };
     }
 
     internal void RenderEntities(IReadOnlyList<DwgEntity> entities, PixelBuffer buf,

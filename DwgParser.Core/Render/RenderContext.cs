@@ -1,3 +1,4 @@
+// AI生成
 using System.Globalization;
 using DwgParser.Core.Objects;
 using DwgParser.Core.Objects.Records;
@@ -264,13 +265,44 @@ public sealed class RenderContext
         return color;
     }
 
+    /// <summary>
+    /// 锁定层句柄集合。null 表示不做锁定淡化——CLI、SVG 快照与导出图都走 null，
+    /// 因此渲染基线不受影响；只有交互画布会传真实集合。
+    /// </summary>
+    public IReadOnlySet<ulong>? LockedLayers { get; set; }
+
+    /// <summary>
+    /// 锁定层淡化百分比，对应 AutoCAD 的 LAYLOCKFADECTL（默认 50，有效 0-90，0=不淡化）。
+    /// 做法是把颜色按比例向背景色插值：锁定内容仍清晰可辨，但明显"不该动"。
+    /// </summary>
+    public int LockFadePercent { get; set; } = 50;
+
     public string EntityColor(IEntity e)
     {
         string c = Color(e, _layerColors);
         _currentColor = c;
-        if (DarkBackground)
-            return c.Equals("#000000", StringComparison.OrdinalIgnoreCase) ? "#FFFFFF" : c;
-        return c.Equals("#FFFFFF", StringComparison.OrdinalIgnoreCase) ? "#000000" : c;
+        c = DarkBackground
+            ? (c.Equals("#000000", StringComparison.OrdinalIgnoreCase) ? "#FFFFFF" : c)
+            : (c.Equals("#FFFFFF", StringComparison.OrdinalIgnoreCase) ? "#000000" : c);
+
+        if (LockFadePercent > 0 && LockedLayers is { Count: > 0 } locked
+            && e.LayerHandle != 0 && locked.Contains(e.LayerHandle))
+            c = Fade(c, LockFadePercent, DarkBackground);
+        return c;
+    }
+
+    /// <summary>把 #RRGGBB 按 pct% 向背景色插值（AutoCAD 的层淡显即此做法）。</summary>
+    private static string Fade(string hex, int pct, bool dark)
+    {
+        int p = Math.Clamp(pct, 0, 90);
+        int bg = dark ? 0 : 255;
+        int r = Convert.ToInt32(hex.Substring(1, 2), 16);
+        int g = Convert.ToInt32(hex.Substring(3, 2), 16);
+        int b = Convert.ToInt32(hex.Substring(5, 2), 16);
+        r += (bg - r) * p / 100;
+        g += (bg - g) * p / 100;
+        b += (bg - b) * p / 100;
+        return $"#{r:X2}{g:X2}{b:X2}";
     }
 
     internal static short NormalizeLayerColor(short c) => c is 0 or 256 ? (short)7 : c;

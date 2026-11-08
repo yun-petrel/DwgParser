@@ -1,3 +1,4 @@
+// AI生成
 using System.Drawing.Imaging;
 using DwgParser.Core.Render;
 using DwgParser.Rendering;
@@ -12,10 +13,18 @@ internal sealed class RenderSurface
 
     public int LineThickness { get; set; } = 1;
 
-    public Bitmap Render(DwgScene scene, ViewTransform view)
-        => ToBitmap(RenderToBuffer(scene, view, LineThickness, DarkBackground));
+    /// <summary>
+    /// 锁定层淡化百分比（AutoCAD 的 LAYLOCKFADECTL，默认 50）。
+    /// 交互画布用默认值；导出与快照路径走静态重载且不传锁定集，因此基线图不受影响。
+    /// </summary>
+    public int LockFadePercent { get; set; } = 50;
 
-    public static PixelBuffer RenderToBuffer(DwgScene scene, ViewTransform view, int thickness, bool dark)
+    public Bitmap Render(DwgScene scene, ViewTransform view)
+        => ToBitmap(RenderToBuffer(scene, view, LineThickness, DarkBackground,
+                                   scene.LockedLayers, LockFadePercent));
+
+    public static PixelBuffer RenderToBuffer(DwgScene scene, ViewTransform view, int thickness, bool dark,
+                                             IReadOnlySet<ulong>? lockedLayers = null, int lockFade = 50)
     {
         int w = Math.Max(1, view.WidthPx);
         int h = Math.Max(1, view.HeightPx);
@@ -25,6 +34,8 @@ internal sealed class RenderSurface
         var viewport = new DrawViewport(view.MinX, view.MinY, view.MaxX, view.MaxY, w, h, 0, false);
         var frame = new FrameRenderer { DarkBackground = dark };
         frame.Prepare(scene.Walk);
+        frame.LockedLayers = lockedLayers;
+        frame.LockFadePercent = lockFade;
         frame.RenderEntities(scene.VisibleEntities, buf, Math.Max(1, thickness), viewport);
         return buf;
     }

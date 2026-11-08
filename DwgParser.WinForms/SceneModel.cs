@@ -117,6 +117,12 @@ internal sealed class DwgScene
     public bool IsLayerLocked(ulong handle) => _lockedLayers.Contains(handle);
 
     /// <summary>
+    /// 当前锁定层句柄集合（只读视图）。渲染器据此决定哪些实体淡显。
+    /// 暴露只读接口而非 HashSet，避免调用方绕过 SetLayerLocked 改集合。
+    /// </summary>
+    public IReadOnlySet<ulong> LockedLayers => _lockedLayers;
+
+    /// <summary>
     /// 锁定/解锁。锁定不改变可见性与可选性，因此不触发 RefreshVisible——
     /// 它限制的只是编辑，不是画面上能看见什么。
     /// </summary>
