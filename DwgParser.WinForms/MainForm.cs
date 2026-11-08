@@ -240,7 +240,7 @@ internal sealed partial class MainForm : Form
         }
 
         short aci = _cbColor.SelectedIndex == 0 ? (short)256 : (short)_cbColor.SelectedIndex;
-        var unit = new ColorEditUnit(aci);
+        var unit = new ColorEditUnit(aci, _cbColor.Text);
         foreach (var e in _canvas.SelectedEntities)
             unit.Record(e); // 判据与 SetEntityColor 一致，颜色没变不入栈
 
@@ -290,7 +290,7 @@ internal sealed partial class MainForm : Form
         ulong handle = _layerTargetHandles[index];
         string layerName = _scene.LayerNameOf(handle);
 
-        var unit = new LayerEditUnit(handle);
+        var unit = new LayerEditUnit(handle, layerName);
         foreach (var e in _canvas.SelectedEntities)
             unit.Record(e);
 

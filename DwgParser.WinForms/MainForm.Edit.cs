@@ -83,6 +83,98 @@ internal sealed partial class MainForm
         if (_miRedo != null) _miRedo.Enabled = _editHistory.CanRedo;
     }
 
+    /// <summary>
+    /// 撤销历史面板。AutoCAD 本身没有这个面板，但长期使用下「看得见操作序列」明显更好用：
+    /// 按从新到旧列出撤销项，分隔线后列出重做项，点第 N 项即回退或前进 N 步。
+    /// </summary>
+    private void ShowEditHistoryMenu()
+    {
+        if (_scene == null)
+        {
+            _statusCursor.Text = "历史：当前没有打开的图纸";
+            return;
+        }
+
+        var undo = _editHistory.UndoItems;
+        var redo = _editHistory.RedoItems;
+
+        var menu = new ContextMenuStrip { ShowImageMargin = false };
+
+        if (undo.Count == 0 && redo.Count == 0)
+            menu.Items.Add(new ToolStripMenuItem("（暂无编辑历史）") { Enabled = false });
+
+        for (int i = undo.Count - 1; i >= 0; i--)
+        {
+            int steps = undo.Count - i;
+            var item = new ToolStripMenuItem($"{steps}. 撤销：{undo[i].Label}");
+            item.Click += (_, _) => ApplyHistorySteps(true, steps);
+            menu.Items.Add(item);
+        }
+
+        if (undo.Count > 0 || redo.Count > 0)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("── 当前状态 ──") { Enabled = false });
+            menu.Items.Add(new ToolStripSeparator());
+        }
+
+        for (int i = redo.Count - 1; i >= 0; i--)
+        {
+            int steps = redo.Count - i;
+            var item = new ToolStripMenuItem($"{steps}. 重做：{redo[i].Label}");
+            item.Click += (_, _) => ApplyHistorySteps(false, steps);
+            menu.Items.Add(item);
+        }
+
+        // ToolStripButton 是 ToolStripItem 不是 Control，只能挂在工具栏上、用按钮在工具栏内的坐标定位
+        menu.Show(_toolbar, new Point(_btnHistory.Bounds.Left, _btnHistory.Bounds.Bottom));
+    }
+
+    /// <summary>
+    /// 跳到历史中的某一步。受影响实体取所重放单元的并集，统一做一次重算与重绘——
+    /// 不逐步刷 UI，否则点「退 5 步」会闪五次。
+    /// </summary>
+    private void ApplyHistorySteps(bool undo, int steps)
+    {
+        if (_scene == null) return;
+
+        var applied = undo
+            ? _editHistory.StepUndoMany(_scene, steps)
+            : _editHistory.StepRedoMany(_scene, steps);
+
+        if (applied.Count == 0)
+        {
+            UpdateEditMenuState();
+            return;
+        }
+
+        var affected = new List<DwgEntity>();
+        var seen = new HashSet<DwgEntity>();
+        foreach (var unit in applied)
+            foreach (var e in unit.Affected)
+                if (seen.Add(e))
+                    affected.Add(e);
+
+        _scene.RefreshVisibility();
+
+        var visible = new List<DwgEntity>();
+        foreach (var e in affected)
+            if (!_scene.IsLayerHidden(e.LayerHandle))
+                visible.Add(e);
+
+        _canvas.SelectEntities(visible, false);
+        _canvas.InvalidateRender();
+
+        foreach (var e in visible) UpdateListRow(e);
+        RefreshProperties();
+        UpdateLayerButtonStates();
+        UpdateEditMenuState();
+
+        _statusCursor.Text = undo
+            ? $"已撤销 {applied.Count} 步（剩可撤销 {_editHistory.UndoDepth} 步）"
+            : $"已重做 {applied.Count} 步（剩可重做 {_editHistory.RedoDepth} 步）";
+    }
+
     /// <summary>换图时清栈：旧图的实体引用不能留到新图里。</summary>
     private void ResetEditHistory()
     {

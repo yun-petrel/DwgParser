@@ -24,14 +24,19 @@ internal abstract class EditUnit
 internal sealed class ColorEditUnit : EditUnit
 {
     private readonly short _newAci;
+    private readonly string _target;
     private readonly List<DwgEntity> _entities = new();
     private readonly List<short> _oldAci = new();
     private readonly List<bool> _oldHasTrue = new();
     private readonly List<uint> _oldTrue = new();
 
-    public ColorEditUnit(short newAci) => _newAci = newAci;
+    public ColorEditUnit(short newAci, string target)
+    {
+        _newAci = newAci;
+        _target = target;
+    }
 
-    public override string Label => $"{_entities.Count} 个实体改色";
+    public override string Label => $"改色 → {_target}（{_entities.Count} 个实体）";
 
     public override IReadOnlyList<DwgEntity> Affected => _entities;
 
@@ -74,12 +79,17 @@ internal sealed class ColorEditUnit : EditUnit
 internal sealed class LayerEditUnit : EditUnit
 {
     private readonly ulong _newLayer;
+    private readonly string _target;
     private readonly List<DwgEntity> _entities = new();
     private readonly List<ulong> _oldLayer = new();
 
-    public LayerEditUnit(ulong newLayer) => _newLayer = newLayer;
+    public LayerEditUnit(ulong newLayer, string target)
+    {
+        _newLayer = newLayer;
+        _target = target;
+    }
 
-    public override string Label => $"{_entities.Count} 个实体改层";
+    public override string Label => $"改层 → {_target}（{_entities.Count} 个实体）";
 
     public override IReadOnlyList<DwgEntity> Affected => _entities;
 
@@ -127,24 +137,54 @@ internal sealed class EditHistory
         _redo.Clear();
     }
 
+    /// <summary>撤销栈内容，旧→新；历史面板按倒序展示。</summary>
+    public IReadOnlyList<EditUnit> UndoItems => _undo;
+
+    /// <summary>重做栈内容，末尾是下一个可重做项。</summary>
+    public IReadOnlyList<EditUnit> RedoItems => _redo;
+
     public EditUnit? StepUndo(DwgScene scene)
     {
-        if (_undo.Count == 0) return null;
-        var unit = _undo[^1];
-        _undo.RemoveAt(_undo.Count - 1);
-        unit.Apply(scene, undo: true);
-        _redo.Add(unit);
-        return unit;
+        var applied = StepUndoMany(scene, 1);
+        return applied.Count > 0 ? applied[0] : null;
     }
 
     public EditUnit? StepRedo(DwgScene scene)
     {
-        if (_redo.Count == 0) return null;
-        var unit = _redo[^1];
-        _redo.RemoveAt(_redo.Count - 1);
-        unit.Apply(scene, undo: false);
-        _undo.Add(unit);
-        return unit;
+        var applied = StepRedoMany(scene, 1);
+        return applied.Count > 0 ? applied[0] : null;
+    }
+
+    /// <summary>
+    /// 连续撤销 count 步。只重放、不刷 UI——收尾交给调用方统一做，
+    /// 否则点「退 5 步」会在中途触发 5 次重绘与列表重建。
+    /// </summary>
+    public List<EditUnit> StepUndoMany(DwgScene scene, int count)
+    {
+        var applied = new List<EditUnit>();
+        for (int i = 0; i < count && _undo.Count > 0; i++)
+        {
+            var unit = _undo[^1];
+            _undo.RemoveAt(_undo.Count - 1);
+            unit.Apply(scene, undo: true);
+            _redo.Add(unit);
+            applied.Add(unit);
+        }
+        return applied;
+    }
+
+    public List<EditUnit> StepRedoMany(DwgScene scene, int count)
+    {
+        var applied = new List<EditUnit>();
+        for (int i = 0; i < count && _redo.Count > 0; i++)
+        {
+            var unit = _redo[^1];
+            _redo.RemoveAt(_redo.Count - 1);
+            unit.Apply(scene, undo: false);
+            _undo.Add(unit);
+            applied.Add(unit);
+        }
+        return applied;
     }
 
     /// <summary>换图时清空：旧图的实体引用不能留到新图里。</summary>

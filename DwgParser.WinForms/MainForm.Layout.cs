@@ -16,6 +16,7 @@ internal sealed partial class MainForm
     private ToolStripButton _btnArea = null!;
     private ToolStripComboBox _cbColor = null!;
     private ToolStripComboBox _cbLayerTo = null!;
+    private ToolStripButton _btnHistory = null!;
     private readonly List<ulong> _layerTargetHandles = new();
 
     /// <summary>下拉项文案；索引 0 = ByLayer(256)，其余索引即 ACI 序号。</summary>
@@ -253,6 +254,11 @@ internal sealed partial class MainForm
         _cbLayerTo.SelectedIndex = -1;
         _cbLayerTo.SelectedIndexChanged += (_, _) => ApplyLayerToSelection();
         _toolbar.Items.Add(_cbLayerTo);
+
+        _toolbar.Items.Add(new ToolStripSeparator());
+        _btnHistory = ToolButton("历史", (_, _) => ShowEditHistoryMenu());
+        _btnHistory.ToolTipText = "编辑历史：列出可撤销/可重做的操作，点第 N 项回退或前进 N 步";
+        _toolbar.Items.Add(_btnHistory);
 
         _toolbar.Items.Add(new ToolStripLabel("线宽"));
         _cbThickness = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 56 };
