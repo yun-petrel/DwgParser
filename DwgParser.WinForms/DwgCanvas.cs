@@ -37,6 +37,11 @@ internal sealed class DwgCanvas : Control
 
     private DateTime _lastWheelUtc = DateTime.MinValue;
 
+    // 十字光标：AutoCAD 式全屏十字线 + 拾取靶框；系统光标用 Cursors.Cross 与之重合
+    private bool _crosshair = true;
+    private bool _mouseInside;
+    private Point _mousePos;
+
     public DwgCanvas()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint
@@ -73,6 +78,19 @@ internal sealed class DwgCanvas : Control
             if (_surface.DarkBackground == value) return;
             _surface.DarkBackground = value;
             InvalidateRender();
+        }
+    }
+
+    /// <summary>十字光标开关（AutoCAD CROSSHAIR 的等价物），关闭后回落为系统小十字。</summary>
+    public bool CrosshairEnabled
+    {
+        get => _crosshair;
+        set
+        {
+            if (_crosshair == value) return;
+            _crosshair = value;
+            ApplyCanvasCursor();
+            Invalidate();
         }
     }
 
@@ -242,6 +260,55 @@ internal sealed class DwgCanvas : Control
 
         DrawSelection(g);
         DrawMarquee(g);
+        DrawCrosshair(g);
+    }
+
+    /// <summary>
+    /// 自绘 CAD 十字光标：贯通全宽/全高的细线 + 中心拾取靶框
+    /// （AutoCAD APERTURE 的等价物，边长 2×PickTolerancePx）。
+    /// </summary>
+    private void DrawCrosshair(Graphics g)
+    {
+        if (!_crosshair || !_mouseInside || _scene == null) return;
+
+        int x = _mousePos.X, y = _mousePos.Y;
+        if (x < 0 || y < 0 || x > ClientSize.Width || y > ClientSize.Height) return;
+
+        using var line = new Pen(Color.FromArgb(90, 210, 210, 210), 1f);
+        g.DrawLine(line, 0, y, ClientSize.Width, y);
+        g.DrawLine(line, x, 0, x, ClientSize.Height);
+
+        int half = PickTolerancePx;
+        using var box = new Pen(Color.FromArgb(230, 255, 190, 90), 1f);
+        g.DrawRectangle(box, x - half, y - half, half * 2, half * 2);
+    }
+
+    /// <summary>
+    /// 依交互状态决定光标：拖动=SizeAll、框选中=Cross、
+    /// 空闲且开十字=None（由自绘十字代替系统光标）。
+    /// </summary>
+    private void ApplyCanvasCursor()
+    {
+        if (!_mouseInside) { ApplyCanvasCursor(); return; }
+        if (_dragging) { Cursor = Cursors.SizeAll; return; }
+        if (_marqueeActive) { Cursor = Cursors.Cross; return; }
+        Cursor = _crosshair ? Cursors.Cross : Cursors.Default;
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _mouseInside = true;
+        ApplyCanvasCursor();
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _mouseInside = false;
+        ApplyCanvasCursor();
+        Invalidate();
     }
 
     private void DrawHint(Graphics g, string text, Color color)
@@ -378,7 +445,7 @@ internal sealed class DwgCanvas : Control
             _dragMoved = false;
             _dragOrigin = e.Location;
             _dragLast = e.Location;
-            Cursor = Cursors.SizeAll;
+            ApplyCanvasCursor();
             return;
         }
 
@@ -394,6 +461,9 @@ internal sealed class DwgCanvas : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+
+        _mousePos = e.Location;
+        if (_crosshair && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -430,7 +500,7 @@ internal sealed class DwgCanvas : Control
         {
             _marqueeActive = true;
             _marqueeCrossing = e.X < _marqueeStart.X;
-            Cursor = Cursors.Cross;
+            ApplyCanvasCursor();
         }
         if (_marqueeActive) Invalidate();
     }
@@ -446,7 +516,7 @@ internal sealed class DwgCanvas : Control
                 _dragging = false;
                 _dragMoved = false;
             }
-            Cursor = Cursors.Default;
+            ApplyCanvasCursor();
             return;
         }
 
@@ -456,7 +526,7 @@ internal sealed class DwgCanvas : Control
         bool wasActive = _marqueeActive;
         _marqueePending = false;
         _marqueeActive = false;
-        Cursor = Cursors.Default;
+        ApplyCanvasCursor();
 
         bool additive = (ModifierKeys & (Keys.Shift | Keys.Control)) != 0;
 
@@ -512,7 +582,7 @@ internal sealed class DwgCanvas : Control
             {
                 _marqueeActive = false;
                 _marqueePending = false;
-                Cursor = Cursors.Default;
+                ApplyCanvasCursor();
                 Invalidate();
                 return true;
             }

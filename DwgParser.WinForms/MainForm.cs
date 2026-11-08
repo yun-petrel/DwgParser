@@ -30,6 +30,7 @@ internal sealed partial class MainForm : Form
     public MainForm(string? initialPath)
     {
         BuildUi();
+        BuildCanvasMenu();
         WireEvents();
         _statusFile.Text = "未载入图纸";
         Shown += (_, _) =>
@@ -88,6 +89,81 @@ internal sealed partial class MainForm : Form
         };
     }
 
+
+    /// <summary>
+    /// 画布右键快捷菜单（AutoCAD 右键菜单的等价入口），条目按当前选择状态动态启停。
+    /// </summary>
+    private void BuildCanvasMenu()
+    {
+        var zoomSel = new ToolStripMenuItem("缩放到选中");
+        zoomSel.Click += (_, _) => _canvas.ZoomToSelection();
+
+        var fit = new ToolStripMenuItem("适应窗口");
+        fit.Click += (_, _) => _canvas.FitToDrawing();
+
+        var prev = new ToolStripMenuItem("上一视图  (Ctrl+Shift+Z)");
+        prev.Click += (_, _) => _canvas.ZoomPrevious();
+
+        var isolate = new ToolStripMenuItem("隔离到选中图层");
+        isolate.Click += (_, _) => IsolateSelectionLayer();
+
+        var showAll = new ToolStripMenuItem("显示全部图层");
+        showAll.Click += (_, _) => SelectLayerFilter(null);
+
+        var clear = new ToolStripMenuItem("取消选择  (Esc)");
+        clear.Click += (_, _) => _canvas.ClearSelection();
+
+        var copy = new ToolStripMenuItem("复制选中句柄");
+        copy.Click += (_, _) => CopySelectionHandles();
+
+        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        menu.Items.AddRange(new ToolStripItem[]
+        {
+            zoomSel, fit, prev,
+            new ToolStripSeparator(),
+            isolate, showAll,
+            new ToolStripSeparator(),
+            clear, copy
+        });
+
+        menu.Opening += (_, _) =>
+        {
+            int n = _canvas.SelectionCount;
+            zoomSel.Text = n > 1 ? $"缩放到选中（{n} 个）" : "缩放到选中";
+            zoomSel.Enabled = n > 0;
+            copy.Enabled = n > 0;
+            clear.Enabled = n > 0;
+            isolate.Enabled = n > 0 && _scene != null;
+            showAll.Enabled = _scene != null;
+            fit.Enabled = _scene != null;
+            prev.Enabled = _canvas.CanZoomPrevious;
+        };
+
+        _canvas.ContextMenuStrip = menu;
+    }
+
+    private void IsolateSelectionLayer()
+    {
+        if (_scene == null || _canvas.Selected is not { } sel) return;
+        SelectLayerFilter(sel.LayerHandle);
+    }
+
+    private void CopySelectionHandles()
+    {
+        int n = _canvas.SelectionCount;
+        if (n == 0) return;
+        var lines = _canvas.SelectedEntities.Select(e => $"0x{e.Handle:X6}");
+        try
+        {
+            Clipboard.SetText(string.Join(Environment.NewLine, lines));
+            _statusCursor.Text = $"已复制 {n} 个句柄到剪贴板";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            MessageBox.Show(this, "剪贴板被其他程序占用，复制失败。", "提示",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 
     private void PromptOpen()
     {

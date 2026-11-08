@@ -8,6 +8,7 @@ internal sealed partial class MainForm
     private StatusStrip _status = null!;
     private ToolStripMenuItem _miDark = null!;
     private ToolStripButton _btnDark = null!;
+    private ToolStripButton _btnCrosshair = null!;
     private ToolStripComboBox _cbThickness = null!;
     private SplitContainer _splitOuter = null!;
     private SplitContainer _splitInner = null!;
@@ -157,6 +158,16 @@ internal sealed partial class MainForm
         _btnDark = new ToolStripButton("深底") { CheckOnClick = true, DisplayStyle = ToolStripItemDisplayStyle.Text };
         _btnDark.CheckedChanged += (_, _) => SetDark(_btnDark.Checked);
         _toolbar.Items.Add(_btnDark);
+
+        _btnCrosshair = new ToolStripButton("十字")
+        {
+            CheckOnClick = true,
+            Checked = true,
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            ToolTipText = "十字光标 + 拾取靶框（AutoCAD CROSSHAIR / APERTURE）"
+        };
+        _btnCrosshair.CheckedChanged += (_, _) => _canvas.CrosshairEnabled = _btnCrosshair.Checked;
+        _toolbar.Items.Add(_btnCrosshair);
 
         _toolbar.Items.Add(new ToolStripLabel("线宽"));
         _cbThickness = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 56 };
