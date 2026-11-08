@@ -3,14 +3,16 @@ using DwgParser.Core.Objects;
 
 namespace DwgParser.WinForms;
 
-/// <summary>对象捕捉类型，对应 AutoCAD 的 END / MID / CEN / QUA。</summary>
+/// <summary>对象捕捉类型，对应 AutoCAD 的 END / INT / MID / CEN / QUA / PER / TAN。</summary>
 internal enum SnapKind
 {
     Endpoint,
     Intersection,
     Midpoint,
     Center,
-    Quadrant
+    Quadrant,
+    Perpendicular,
+    Tangent
 }
 
 /// <summary>一个捕捉候选：世界坐标 + 类型 + 与光标的距离（世界单位）。</summary>
@@ -18,7 +20,8 @@ internal readonly record struct SnapHit(Vec2 Point, SnapKind Kind, double Distan
 
 /// <summary>
 /// 对象捕捉引擎（AutoCAD OSNAP 的等价实现）。
-/// 覆盖端点、交点、中点、圆心、象限点五类；垂足与切点不在只读查看器的必要范围内，暂不实现。
+/// 端点、交点、中点、圆心、象限点五类只看光标；垂足（PER）与切点（TAN）还依赖上一个取点，
+/// 因此仅在调用方给得出参考点时参与（见 SnapEngine.PerpTan.cs）。
 /// </summary>
 internal static partial class SnapEngine
 {
@@ -27,17 +30,23 @@ internal static partial class SnapEngine
 
     private const double Eps = 1e-9;
 
+    /// <summary>
+    /// 优先级顺序对齐 CAD：端点 > 交点 > 中点 > 圆心 > 象限 > 垂足 > 切点。
+    /// 垂足/切点排在象限之后，因为它们是「相对参考点」的解，光标附近通常还有更确定的特征点。
+    /// </summary>
     private static readonly SnapKind[] Priority =
     {
         SnapKind.Endpoint, SnapKind.Intersection, SnapKind.Midpoint,
-        SnapKind.Center, SnapKind.Quadrant
+        SnapKind.Center, SnapKind.Quadrant,
+        SnapKind.Perpendicular, SnapKind.Tangent
     };
 
     /// <summary>
     /// 在世界坐标 (x, y) 的 tolerance 半径内找优先级最高、距离最近的捕捉点。
     /// 优先级高于距离：端点即使稍远也胜过后出现的象限点（与 AutoCAD 一致）。
     /// </summary>
-    public static SnapHit? Find(DwgScene scene, double x, double y, double tolerance)
+    /// <param name="reference">上一个取点；为 null 时不产生垂足 / 切点候选。</param>
+    public static SnapHit? Find(DwgScene scene, double x, double y, double tolerance, Vec2? reference = null)
     {
         if (tolerance <= 0 || !double.IsFinite(x) || !double.IsFinite(y)) return null;
 
@@ -52,6 +61,9 @@ internal static partial class SnapEngine
             if (b.DistanceTo(x, y) > tolerance) continue;
             if (++scanned > MaxScanned) break;
             Collect(e, x, y, tolerance, candidates);
+            // 垂足 / 切点依赖参考点，没有上一个取点就不参与
+            if (reference is { } refPt)
+                CollectPerpTan(e, refPt, x, y, tolerance, candidates);
             AppendNearSegments(e, x, y, tolerance, segments);
         }
 

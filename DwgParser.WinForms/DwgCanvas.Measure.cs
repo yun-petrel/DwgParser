@@ -118,7 +118,9 @@ internal sealed partial class DwgCanvas
         if (_snapEnabled && world is { } w)
         {
             double tol = SnapPixelTolerance / Math.Max(_view.Scale, 1e-9);
-            _snapHit = SnapEngine.Find(_scene, w.X, w.Y, tol);
+            // 已取第一个点时把它作为参考点：垂足 / 切点都相对该点求解
+            Vec2? reference = _measurePoints.Count > 0 ? (Vec2?)_measurePoints[0] : null;
+            _snapHit = SnapEngine.Find(_scene, w.X, w.Y, tol, reference);
         }
         _measureCursor = _snapHit?.Point ?? world;
     }
@@ -219,6 +221,17 @@ internal sealed partial class DwgCanvas
                 g.DrawLine(pen, s.X - r, s.Y - r, s.X + r, s.Y + r);
                 g.DrawLine(pen, s.X - r, s.Y + r, s.X + r, s.Y - r);
                 break;
+            case SnapKind.Perpendicular:
+                // 直角符号 ⊥：两边落在左下方 + 角内小方框
+                g.DrawLine(pen, s.X - r, s.Y - r, s.X - r, s.Y + r);
+                g.DrawLine(pen, s.X - r, s.Y + r, s.X + r, s.Y + r);
+                g.DrawRectangle(pen, s.X - r + 2, s.Y + r - 4, 4, 4);
+                break;
+            case SnapKind.Tangent:
+                // 圆 + 切线（AutoCAD 切点标记的简化）
+                g.DrawEllipse(pen, s.X - r, s.Y - r, r * 2, r * 2);
+                g.DrawLine(pen, s.X - r - 2, s.Y + r, s.X + r, s.Y - r - 2);
+                break;
             default:
                 g.DrawPolygon(pen, new[]
                 {
@@ -272,6 +285,8 @@ internal sealed partial class DwgCanvas
         SnapKind.Midpoint => "中点",
         SnapKind.Center => "圆心",
         SnapKind.Quadrant => "象限点",
+        SnapKind.Perpendicular => "垂足",
+        SnapKind.Tangent => "切点",
         _ => "捕捉"
     };
 }

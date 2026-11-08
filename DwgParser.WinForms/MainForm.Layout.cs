@@ -217,7 +217,7 @@ internal sealed partial class MainForm
             CheckOnClick = true,
             Checked = true,
             DisplayStyle = ToolStripItemDisplayStyle.Text,
-            ToolTipText = "对象捕捉 OSNAP（F3）：端点/中点/圆心/象限点"
+            ToolTipText = "对象捕捉 OSNAP（F3）：端点/交点/中点/圆心/象限点/垂足/切点（垂足与切点需先取一点）"
         };
         _btnSnap.CheckedChanged += (_, _) => _canvas.SnapEnabled = _btnSnap.Checked;
         _toolbar.Items.Add(_btnSnap);
