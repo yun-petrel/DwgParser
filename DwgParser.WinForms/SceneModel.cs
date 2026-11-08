@@ -43,7 +43,23 @@ internal sealed class DwgScene
         Walk = walk;
         _all = all;
         Bounds = bounds;
+        SeedLayerStates();
         RefreshVisible();
+    }
+
+    /// <summary>
+    /// 用 DWG 图层表自带的开关状态初始化运行时集合。
+    /// AutoCAD 打开图纸时，图层表里 Off / Frozen 的层就是关/冻的；
+    /// 不这么做，前端会把本该看不见的内容全画出来，与 CAD 行为不一致。
+    /// 两层都标记的层同时进两个集合——可见集判断任一命中即排除，重复无害。
+    /// </summary>
+    private void SeedLayerStates()
+    {
+        foreach (var layer in Walk.Layers)
+        {
+            if (layer.Frozen) _frozenLayers.Add(layer.Handle);
+            if (layer.Off) _hiddenLayers.Add(layer.Handle);
+        }
     }
 
     public DwgDocument Document { get; }

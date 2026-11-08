@@ -495,16 +495,21 @@ internal sealed partial class MainForm : Form
             _statusFile.Text = "未载入图纸";
             return;
         }
-        int hidden = 0;
+        int hidden = 0, frozen = 0;
         foreach (var layer in _scene.Layers)
+        {
             if (_scene.IsLayerHidden(layer.Handle)) hidden++;
+            if (_scene.IsLayerFrozen(layer.Handle)) frozen++;
+        }
 
         string filter = _activeLayer is { } only ? $"  只看图层「{_scene.LayerNameOf(only)}」" : "";
         string diag = _scene.Document.Diagnostics.Count > 0
             ? $"  诊断 {_scene.Document.Diagnostics.Count} 条" : "";
         string selected = _canvas.SelectionCount > 0 ? $"  已选 {_canvas.SelectionCount}" : "";
         _statusFile.Text = $"{Exporters.Describe(_scene)}  实体 {_scene.VisibleEntities.Count}/{_scene.AllEntities.Count}"
-            + (hidden > 0 ? $"  隐藏图层 {hidden}" : "") + filter + diag + selected;
+            + (hidden > 0 ? $"  关闭图层 {hidden}" : "")
+            + (frozen > 0 ? $"  冻结图层 {frozen}" : "")
+            + filter + diag + selected;
         _statusView.Text = _canvas.View.Describe();
     }
 
