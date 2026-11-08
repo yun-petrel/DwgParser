@@ -466,7 +466,8 @@ internal sealed partial class MainForm : Form
             {
                 if (shown >= MaxMultiSummaryRows) break;
                 int idx = _propGrid.Rows.Add($"{multi.Kind}  0x{multi.Handle:X6}",
-                    $"{_scene.LayerNameOf(multi.LayerHandle)}  色{multi.ColorIndex}");
+                    $"{_scene.LayerNameOf(multi.LayerHandle)}  色{multi.ColorIndex}"
+                    + (_scene.IsEditable(multi) ? "" : "  锁定"));
                 _propGrid.Rows[idx].Cells[1].ReadOnly = true;
                 shown++;
             }
@@ -480,16 +481,21 @@ internal sealed partial class MainForm : Form
 
         var e = selection[^1];
         _rows = EntityInspector.Build(e, _scene);
-        _propHeader.Text = $"{e.Kind}  句柄 0x{e.Handle:X}  —— 改值后视图立即重绘";
+        bool locked = !_scene.IsEditable(e);
+        _propHeader.Text = locked
+            ? $"{e.Kind}  句柄 0x{e.Handle:X}  —— 锁定层：可参照，不可编辑"
+            : $"{e.Kind}  句柄 0x{e.Handle:X}  —— 改值后视图立即重绘";
         foreach (var row in _rows)
         {
             int idx = _propGrid.Rows.Add(row.Name, row.Value);
             var cell = _propGrid.Rows[idx].Cells[1];
-            if (row.IsReadOnly)
+            // 锁定层整片灰掉：AutoCAD 的 PROPERTIES 对锁定对象同样全灰，值仍可读
+            if (row.IsReadOnly || locked)
             {
                 cell.ReadOnly = true;
                 cell.Style.BackColor = SystemColors.Control;
                 cell.Style.ForeColor = SystemColors.GrayText;
+                if (locked && !row.IsReadOnly) cell.ToolTipText = "锁定层：可参照，不可编辑";
             }
             else if (row.Kind is PropKind.Choice or PropKind.Boolean)
             {
@@ -605,6 +611,14 @@ internal sealed partial class MainForm : Form
         if (_scene == null || row.Apply is null) return;
         var entity = _canvas.Selected;
         if (entity == null) return;
+
+        // 兜底：单元格 ReadOnly 只是 UI 层，粘贴/程序化赋值可以绕过；以图层状态为准
+        if (!_scene.IsEditable(entity))
+        {
+            _statusCursor.Text = $"「{row.Name}」未修改：所在图层已锁定";
+            RefreshProperties();
+            return;
+        }
 
         string? error;
         try
