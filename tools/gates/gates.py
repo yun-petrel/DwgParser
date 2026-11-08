@@ -16,18 +16,27 @@ bash 与 Python 的 subprocess 都能正常启动 exe。因此本脚本用同一
 
 判据与 gates.ps1 逐门对齐：PASS / FAIL(原因) / BLOCKED(缺依赖)；任一
 FAIL/BLOCKED 则退出码 1（无 fixture 时 G2-G4 必须 BLOCKED，不得报绿）。
+缺依赖一律报 BLOCKED 而非 FAIL——包括 tests 未构建时的 G7/G12。
 
 用法
 ----
-    python tools/gates/gates.py                  # 跑全部十二门
-    python tools/gates/gates.py --gate G2,G3,G4  # 只跑指定门（G1 会自动先跑）
+    python tools/gates/gates.py                  # 跑全部十二门（约 136s）
+    python tools/gates/gates.py --gate fast      # 日常快检档（约 50s）
+    python tools/gates/gates.py --gate G2,G3,G4  # 只跑指定门（依赖产物时自动前置 G1）
+    python tools/gates/gates.py --gate list      # 列出可用门与档位
+    python tools/gates/gates.py --json r.json    # 追加机器可读报告
     python tools/gates/gates.py --clean          # 跑完清理 out/gate 产物
     python tools/gates/gates.py --repo E:\\Project\\DwgParser
 
+档位
+----
+    all   : G1..G12 全量
+    fast  : G1,G2,G3,G4,G7,G11,G12（跳过最慢的 G8 跨版本矩阵与 G9/G10 冒烟）
+
 注意
 ----
-1. 需要自建 CLI：本脚本不隐式 restore，G1 的 `dotnet build` 会自行完成还原。
-   CLI 未构建时 G2-G4、G8-G12 报 BLOCKED（符合门语义）。
+1. 需要自建产物：本脚本不隐式 restore，G1 的 `dotnet build` 会自行完成还原。
+   CLI 未构建时 G2-G4、G8-G12 报 BLOCKED；tests 未构建时 G7/G12 报 BLOCKED。
 2. 中文路径一律用 subprocess 列表参数传递（CreateProcessW，Unicode 安全）。
    切勿改成 shell 字符串拼接，bash 直传中文路径给 exe 会静默丢编码。
 3. 产物写入 out/gate/，与 gates.ps1 一致；不触碰 out/base/manifest.json。
@@ -46,9 +55,12 @@ import time
 REPO = ""
 DOTNET = ""
 CLI = ""
+TESTS_EXE = ""
 GATE_DIR = ""
 ENV = {}
 RESULTS = []
+
+FAST_GATES = ["G1", "G2", "G3", "G4", "G7", "G11", "G12"]
 
 
 # --------------------------------------------------------------------------
@@ -136,6 +148,10 @@ def base_of(fx, key):
 
 def cli_ready():
     return os.path.exists(CLI)
+
+
+def tests_ready():
+    return os.path.exists(TESTS_EXE)
 
 
 # --------------------------------------------------------------------------
@@ -324,6 +340,9 @@ def gate_g6():
 # G7: tests 全量不变量
 # --------------------------------------------------------------------------
 def gate_g7():
+    if not tests_ready():
+        add("G7", "BLOCKED", "tests 未构建（先跑 G1）")
+        return
     rc, out = run([DOTNET, "run", "--project", "tests/DwgParser.Tests",
                    "-c", "Debug", "--no-build"], timeout=1800)
     tail = [ln for ln in out.strip().splitlines() if ln.strip()][-1:] or [""]
@@ -619,6 +638,9 @@ def gate_g12():
     if fx is None:
         add("G12", "BLOCKED", "out/base/manifest.json 缺失")
         return
+    if not tests_ready():
+        add("G12", "BLOCKED", "tests 未构建（先跑 G1）")
+        return
     f = next((x for x in fx if x.get("stem") == "测试" and os.path.exists(src_of(x))), None)
     if f is None:
         add("G12", "BLOCKED", "测试 fixture 缺失")
@@ -642,18 +664,35 @@ GATES = {
     "G9": gate_g9, "G10": gate_g10, "G11": gate_g11, "G12": gate_g12,
 }
 
+GATE_DESC = {
+    "G1": "构建 0 警告 0 错误",
+    "G2": "JSON 结构快照=基线",
+    "G3": "SVG 渲染快照=基线",
+    "G4": "同版本 convert 逐字节=源",
+    "G5": "全仓 *.cs ≤ 800 行",
+    "G6": "依赖方向单向",
+    "G7": "tests 全量不变量",
+    "G8": "跨版本 9x6 矩阵棘轮（最慢，约 87s）",
+    "G9": "编辑回路五腿",
+    "G10": "只读诊断冒烟",
+    "G11": "PNG-L 分层渲染",
+    "G12": "拾取端到端",
+}
+
 
 def main(argv=None):
-    global REPO, DOTNET, CLI, GATE_DIR, ENV
+    global REPO, DOTNET, CLI, TESTS_EXE, GATE_DIR, ENV
 
     parser = argparse.ArgumentParser(
         description="gates.ps1 的纯 Python 等价实现（PowerShell 受限环境用）")
     parser.add_argument("--gate", default="all",
-                        help="all 或逗号分隔的门名，如 G2,G3,G4")
+                        help="all | fast | list | 逗号分隔门名（如 G2,G3,G4）")
     parser.add_argument("--repo", default="",
                         help="仓库根目录，默认取本脚本上两级")
     parser.add_argument("--clean", action="store_true",
                         help="跑完清理 out/gate 产物")
+    parser.add_argument("--json", dest="json_out", default="",
+                        help="把结果写成 JSON 报告（CI/agent 消费）")
     args = parser.parse_args(argv)
 
     REPO = os.path.abspath(args.repo) if args.repo else os.path.abspath(
@@ -663,24 +702,39 @@ def main(argv=None):
         ENV.get("ProgramFiles", r"C:\Program Files"), "dotnet", "dotnet.exe")
     CLI = os.path.join(REPO, "DwgParser.Cli", "bin", "Debug",
                        "net8.0-windows", "DwgParser.Cli.exe")
+    TESTS_EXE = os.path.join(REPO, "tests", "DwgParser.Tests", "bin", "Debug",
+                             "net8.0-windows", "DwgParser.Tests.exe")
     GATE_DIR = os.path.join(REPO, "out", "gate")
     os.makedirs(GATE_DIR, exist_ok=True)
 
-    if args.gate.strip().lower() == "all":
+    sel = args.gate.strip().lower()
+    if sel == "list":
+        print("可用门：")
+        for name in GATES:
+            print("  {0:4s} {1}".format(name, GATE_DESC.get(name, "")))
+        print("档位：")
+        print("  all   G1..G12 全量（约 136s）")
+        print("  fast  " + ",".join(FAST_GATES) + "（约 50s）")
+        return 0
+
+    if sel == "all":
         selected = list(GATES)
+    elif sel == "fast":
+        selected = list(FAST_GATES)
     else:
         selected = [g.strip().upper() for g in args.gate.split(",") if g.strip()]
         unknown = [g for g in selected if g not in GATES]
         if unknown:
-            print("未知门: " + ", ".join(unknown))
+            print("未知门: " + ", ".join(unknown) + "（--gate list 查看清单）")
             return 2
-        # G1 是构建前置；未显式列出时，只要选了依赖 CLI 的门就先构建
+        # G1 是构建前置；未显式列出时，只要选了依赖产物的门就先构建
         if "G1" not in selected and any(g not in ("G1", "G5", "G6") for g in selected):
             selected = ["G1"] + selected
 
     print("repo   : " + REPO)
     print("dotnet : " + DOTNET)
     print("cli    : " + CLI + ("" if os.path.exists(CLI) else "  (未构建)"))
+    print("tests  : " + TESTS_EXE + ("" if os.path.exists(TESTS_EXE) else "  (未构建)"))
     print("gates  : " + ",".join(selected))
     print("-" * 72, flush=True)
 
@@ -688,13 +742,33 @@ def main(argv=None):
     for name in selected:
         GATES[name]()
 
+    elapsed = time.time() - t0
     print("-" * 72)
     passed = sum(1 for _g, s, _d in RESULTS if s == "PASS")
     total = len(RESULTS)
-    print("{0}/{1} PASS，耗时 {2:.1f}s".format(passed, total, time.time() - t0))
+    print("{0}/{1} PASS，耗时 {2:.1f}s".format(passed, total, elapsed))
     hard = [(g, s, d) for g, s, d in RESULTS if s in ("FAIL", "BLOCKED")]
     for g, s, d in hard:
         print("  {0} {1}: {2}".format(s, g, d))
+
+    if args.json_out:
+        outp = args.json_out if os.path.isabs(args.json_out) else os.path.join(
+            os.getcwd(), args.json_out)
+        report = {
+            "repo": REPO,
+            "gates_requested": selected,
+            "gates": [{"gate": g, "status": s, "detail": d} for g, s, d in RESULTS],
+            "passed": passed,
+            "total": total,
+            "elapsed_sec": round(elapsed, 2),
+            "exit_code": 0 if not hard else 1,
+        }
+        try:
+            with open(outp, "w", encoding="utf-8") as fh:
+                json.dump(report, fh, ensure_ascii=False, indent=2)
+            print("JSON 报告: " + outp)
+        except OSError as exc:
+            print("JSON 报告写入失败: " + str(exc))
 
     if args.clean:
         try:
