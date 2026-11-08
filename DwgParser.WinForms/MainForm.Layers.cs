@@ -122,6 +122,37 @@ internal sealed partial class MainForm
 
         UpdateLayerButtonStates();
         LayoutLayerButtons();
+        RebuildLayerTargetCombo();
+    }
+
+    /// <summary>
+    /// 「层」下拉的候选：与层栏共用 CollectLayerEntries，保证两处图层集合与顺序完全一致。
+    /// 重建期间抑制 SelectedIndexChanged，避免清空下拉时误触发批量改层。
+    /// </summary>
+    private void RebuildLayerTargetCombo()
+    {
+        if (_cbLayerTo is null) return;
+
+        _applyingStyle = true;
+        try
+        {
+            _cbLayerTo.Items.Clear();
+            _layerTargetHandles.Clear();
+
+            if (_scene != null)
+            {
+                foreach (var (handle, label) in CollectLayerEntries())
+                {
+                    _cbLayerTo.Items.Add(label);
+                    _layerTargetHandles.Add(handle);
+                }
+            }
+            _cbLayerTo.SelectedIndex = -1;
+        }
+        finally
+        {
+            _applyingStyle = false;
+        }
     }
 
     private static int ButtonHeight(int charHeight) => charHeight * MaxLabelChars + 8;

@@ -1,3 +1,4 @@
+// AI生成
 using DwgParser.Core.Format;
 using DwgParser.Core.Objects;
 using DwgParser.Core.Objects.Records;
@@ -90,6 +91,33 @@ internal sealed class DwgScene
     }
 
     public bool IsLayerHidden(ulong handle) => _hiddenLayers.Contains(handle);
+
+    /// <summary>
+    /// 把实体移到指定图层。不自动刷新可见集：批量改动后由调用方统一 RefreshVisibility()，
+    /// 避免每次改一个实体就整表重扫。
+    /// </summary>
+    public bool MoveEntityToLayer(DwgEntity entity, ulong layerHandle)
+    {
+        if (entity.LayerHandle == layerHandle) return false;
+        entity.LayerHandle = layerHandle;
+        return true;
+    }
+
+    /// <summary>
+    /// 设置实体的 ACI 颜色（1–255，256 = ByLayer）。
+    /// 必须一并清掉 TrueColor：渲染侧只要真彩标志还在，就会走真彩分支，改 ACI 等于没改。
+    /// </summary>
+    public bool SetEntityColor(DwgEntity entity, short aci)
+    {
+        if (entity.ColorIndex == aci && !entity.HasTrueColor) return false;
+        entity.ColorIndex = aci;
+        entity.HasTrueColor = false;
+        entity.TrueColor = 0;
+        return true;
+    }
+
+    /// <summary>改层后重算可见集（落到隐藏层的实体会从 VisibleEntities 移除）。</summary>
+    public void RefreshVisibility() => RefreshVisible();
 
     public bool SetLayerHidden(ulong handle, bool hidden)
     {

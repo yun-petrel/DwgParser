@@ -26,6 +26,7 @@ internal sealed partial class MainForm : Form
     private DwgScene? _scene;
     private List<PropRow> _rows = new();
     private bool _syncingList;
+    private bool _applyingStyle;
 
     public MainForm(string? initialPath)
     {
@@ -209,6 +210,112 @@ internal sealed partial class MainForm : Form
         string text = $"{e.Kind} 0x{e.Handle:X6}   {GeometryMetrics.Format(m)}";
         _canvas.SetOverlayText(text);
         _statusCursor.Text = text;
+    }
+
+    /// <summary>
+    /// 批量改色（AutoCAD 特性面板「颜色」列的等价入口）。
+    /// 只改内存实体属性：另存 DWG 不会落盘，状态栏已注明。
+    /// </summary>
+    private void ApplyColorToSelection()
+    {
+        if (_applyingStyle) return;
+        if (_cbColor.SelectedIndex < 0) return;
+
+        if (_scene == null || _canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "改色：请先选中实体";
+            ResetStylePickers();
+            return;
+        }
+
+        short aci = _cbColor.SelectedIndex == 0 ? (short)256 : (short)_cbColor.SelectedIndex;
+        int changed = 0;
+        foreach (var e in _canvas.SelectedEntities)
+            if (_scene.SetEntityColor(e, aci))
+                changed++;
+
+        if (changed > 0)
+        {
+            _canvas.InvalidateRender();
+            foreach (var e in _canvas.SelectedEntities) UpdateListRow(e);
+            RefreshProperties();
+        }
+
+        _statusCursor.Text = changed > 0
+            ? $"已改 {changed} 个实体的颜色（仅本次会话，不写入 DWG）"
+            : "颜色未变化";
+        ResetStylePickers();
+    }
+
+    /// <summary>
+    /// 批量改层（LAYER 属性列的等价入口）。改层后必须重算可见集：
+    /// 若目标层已关闭，实体将从视图与选择集里消失，这与 CAD 的行为一致。
+    /// </summary>
+    private void ApplyLayerToSelection()
+    {
+        if (_applyingStyle) return;
+        if (_cbLayerTo.SelectedIndex < 0) return;
+
+        if (_scene == null || _canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "改层：请先选中实体";
+            ResetStylePickers();
+            return;
+        }
+
+        int index = _cbLayerTo.SelectedIndex;
+        if (index >= _layerTargetHandles.Count)
+        {
+            ResetStylePickers();
+            return;
+        }
+
+        ulong handle = _layerTargetHandles[index];
+        string layerName = _scene.LayerNameOf(handle);
+
+        var affected = new List<DwgEntity>();
+        foreach (var e in _canvas.SelectedEntities)
+            if (_scene.MoveEntityToLayer(e, handle))
+                affected.Add(e);
+
+        if (affected.Count > 0)
+        {
+            _scene.RefreshVisibility();
+
+            foreach (var e in affected) UpdateListRow(e);
+
+            // 落到已关闭图层上的实体必须离开选择集，否则还能改看不见的东西
+            var keep = new List<DwgEntity>();
+            foreach (var e in _canvas.SelectedEntities)
+                if (!_scene.IsLayerHidden(e.LayerHandle))
+                    keep.Add(e);
+            if (keep.Count != _canvas.SelectionCount)
+                _canvas.SelectEntities(keep, false);
+
+            _canvas.InvalidateRender();
+            RefreshProperties();
+            UpdateLayerButtonStates();
+        }
+
+        _statusCursor.Text = affected.Count > 0
+            ? $"已把 {affected.Count} 个实体移到「{layerName}」（仅本次会话，不写入 DWG）"
+            : "图层未变化";
+        ResetStylePickers();
+    }
+
+    /// <summary>把两个下拉复位到未选状态；期间抑制 SelectedIndexChanged 重复触发。</summary>
+    private void ResetStylePickers()
+    {
+        _applyingStyle = true;
+        try
+        {
+            _cbColor.SelectedIndex = -1;
+            _cbLayerTo.SelectedIndex = -1;
+        }
+        finally
+        {
+            _applyingStyle = false;
+        }
     }
 
     private void PromptOpen()

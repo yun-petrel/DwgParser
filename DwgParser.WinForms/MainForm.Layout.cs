@@ -12,6 +12,16 @@ internal sealed partial class MainForm
     private ToolStripButton _btnMeasure = null!;
     private ToolStripButton _btnSnap = null!;
     private ToolStripButton _btnArea = null!;
+    private ToolStripComboBox _cbColor = null!;
+    private ToolStripComboBox _cbLayerTo = null!;
+    private readonly List<ulong> _layerTargetHandles = new();
+
+    /// <summary>下拉项文案；索引 0 = ByLayer(256)，其余索引即 ACI 序号。</summary>
+    private static readonly string[] ColorChoiceLabels =
+    {
+        "ByLayer", "1 红", "2 黄", "3 绿", "4 青", "5 蓝",
+        "6 洋红", "7 白", "8 灰", "9 浅灰"
+    };
     private ToolStripComboBox _cbThickness = null!;
     private SplitContainer _splitOuter = null!;
     private SplitContainer _splitInner = null!;
@@ -206,6 +216,30 @@ internal sealed partial class MainForm
         };
         _btnArea.Click += (_, _) => ShowAreaOfSelection();
         _toolbar.Items.Add(_btnArea);
+
+        _toolbar.Items.Add(new ToolStripSeparator());
+        _toolbar.Items.Add(new ToolStripLabel("色"));
+        _cbColor = new ToolStripComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 92,
+            ToolTipText = "把选中实体改为所选 ACI 颜色（仅本次会话，不写入 DWG）"
+        };
+        _cbColor.Items.AddRange(ColorChoiceLabels);
+        _cbColor.SelectedIndex = -1;
+        _cbColor.SelectedIndexChanged += (_, _) => ApplyColorToSelection();
+        _toolbar.Items.Add(_cbColor);
+
+        _toolbar.Items.Add(new ToolStripLabel("层"));
+        _cbLayerTo = new ToolStripComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 132,
+            ToolTipText = "把选中实体移到所选图层（仅本次会话，不写入 DWG）"
+        };
+        _cbLayerTo.SelectedIndex = -1;
+        _cbLayerTo.SelectedIndexChanged += (_, _) => ApplyLayerToSelection();
+        _toolbar.Items.Add(_cbLayerTo);
 
         _toolbar.Items.Add(new ToolStripLabel("线宽"));
         _cbThickness = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 56 };
