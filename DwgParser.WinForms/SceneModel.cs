@@ -30,6 +30,7 @@ internal sealed class DwgScene
     private readonly List<DwgEntity> _visible = new();
     private readonly HashSet<ulong> _hiddenLayers = new();
     private readonly HashSet<ulong> _frozenLayers = new();
+    private readonly HashSet<ulong> _lockedLayers = new();
     private readonly Dictionary<DwgEntity, Bounds2> _bounds = new();
     private Bounds2? _visibleBounds;
     private readonly Dictionary<ulong, string> _layerNames = new();
@@ -49,9 +50,9 @@ internal sealed class DwgScene
 
     /// <summary>
     /// 用 DWG 图层表自带的开关状态初始化运行时集合。
-    /// AutoCAD 打开图纸时，图层表里 Off / Frozen 的层就是关/冻的；
+    /// AutoCAD 打开图纸时，图层表里 Off / Frozen 的层就是关/冻的，Locked 的层就是锁的；
     /// 不这么做，前端会把本该看不见的内容全画出来，与 CAD 行为不一致。
-    /// 两层都标记的层同时进两个集合——可见集判断任一命中即排除，重复无害。
+    /// 多个标记并存的层同时进多个集合——可见集判断任一命中即排除，重复无害。
     /// </summary>
     private void SeedLayerStates()
     {
@@ -59,6 +60,7 @@ internal sealed class DwgScene
         {
             if (layer.Frozen) _frozenLayers.Add(layer.Handle);
             if (layer.Off) _hiddenLayers.Add(layer.Handle);
+            if (layer.Locked) _lockedLayers.Add(layer.Handle);
         }
     }
 
@@ -111,6 +113,22 @@ internal sealed class DwgScene
     public bool IsLayerHidden(ulong handle) => _hiddenLayers.Contains(handle);
 
     public bool IsLayerFrozen(ulong handle) => _frozenLayers.Contains(handle);
+
+    public bool IsLayerLocked(ulong handle) => _lockedLayers.Contains(handle);
+
+    /// <summary>
+    /// 锁定/解锁。锁定不改变可见性与可选性，因此不触发 RefreshVisible——
+    /// 它限制的只是编辑，不是画面上能看见什么。
+    /// </summary>
+    public bool SetLayerLocked(ulong handle, bool locked)
+        => locked ? _lockedLayers.Add(handle) : _lockedLayers.Remove(handle);
+
+    /// <summary>
+    /// 该实体当前是否可编辑。锁定层上的对象在 AutoCAD 里可显示、可选、可捕捉，
+    /// 但任何改属性的动作都会被拒（提示 "n was on a locked layer"）。
+    /// 这里只回答「能不能改」，跳过与报数由调用方决定。
+    /// </summary>
+    public bool IsEditable(DwgEntity entity) => !_lockedLayers.Contains(entity.LayerHandle);
 
     /// <summary>
     /// 把实体移到指定图层。不自动刷新可见集：批量改动后由调用方统一 RefreshVisibility()，

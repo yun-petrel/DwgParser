@@ -241,29 +241,36 @@ internal sealed partial class MainForm
     private void UpdateLayerButtonStates()
     {
         bool all = _activeLayer is null;
-        ApplyLayerButtonState(_btnAllLayers, LayerAllBase, all, false, false);
+        ApplyLayerButtonState(_btnAllLayers, LayerAllBase, all, false, false, false);
 
         foreach (Control c in _layerFlow.Controls)
         {
             if (c is not Button b || b.Tag is not LayerButtonInfo info) continue;
             bool hidden = _scene?.IsLayerHidden(info.Handle) ?? false;
             bool frozen = _scene?.IsLayerFrozen(info.Handle) ?? false;
+            bool locked = _scene?.IsLayerLocked(info.Handle) ?? false;
             bool active = !all && _activeLayer == info.Handle;
-            ApplyLayerButtonState(b, info.Base, active, hidden, frozen);
+            ApplyLayerButtonState(b, info.Base, active, hidden, frozen, locked);
 
             string tip = info.Label;
             if (frozen) tip += "（已冻结：不显示，也不参与适应窗口；右键可解冻）";
             else if (hidden) tip += "（已关闭，右键可打开）";
+            if (locked) tip += "（已锁定：可选中参照，不可编辑）";
             _layerTip.SetToolTip(b, tip);
         }
     }
 
     /// <summary>
-    /// 三态：正常 / 关闭（暗底灰字）/ 冻结（更暗 + 斜体）。
+    /// 可见性三态：正常 / 关闭（暗底灰字）/ 冻结（更暗 + 斜体）。
     /// 冻结比关闭再退一档，用户要能一眼分出「只是不显示」和「连适应窗口都不参与」。
+    /// 锁定不属可见性维度，只换边框色——AutoCAD 里锁与关/冻同样各占一列，可同时成立。
     /// </summary>
-    private void ApplyLayerButtonState(Button b, Color baseColor, bool active, bool hidden, bool frozen)
+    private void ApplyLayerButtonState(Button b, Color baseColor, bool active, bool hidden, bool frozen, bool locked)
     {
+        b.FlatAppearance.BorderColor = locked
+            ? Color.FromArgb(176, 146, 64)
+            : SystemColors.ControlDark;
+
         if (frozen)
         {
             b.BackColor = Color.FromArgb(40, 40, 46);
@@ -302,6 +309,11 @@ internal sealed partial class MainForm
             freeze.Click += (_, _) => SetLayerFrozen(handle, !frozen);
             menu.Items.Add(freeze);
 
+            bool locked = _scene?.IsLayerLocked(handle) ?? false;
+            var lockItem = new ToolStripMenuItem(locked ? "解锁此图层" : "锁定此图层");
+            lockItem.Click += (_, _) => SetLayerLocked(handle, !locked);
+            menu.Items.Add(lockItem);
+
             var toggle = new ToolStripMenuItem(hidden ? "打开此图层" : "关闭此图层");
             toggle.Click += (_, _) => SetLayerHidden(handle, !hidden);
             menu.Items.Add(toggle);
@@ -329,6 +341,22 @@ internal sealed partial class MainForm
         };
 
         return menu;
+    }
+
+    /// <summary>
+    /// 锁定/解锁。锁定不改变可见性与可选性，只让改属性的动作跳过这些实体——
+    /// 与 AutoCAD 一致：锁定的意义是「能看见、能参照、不能改」。
+    /// 因此这里不重算可见集、不重绘画布，只刷新按钮态与状态栏。
+    /// </summary>
+    private void SetLayerLocked(ulong handle, bool locked)
+    {
+        if (_scene == null) return;
+        if (!_scene.SetLayerLocked(handle, locked)) return;
+
+        UpdateLayerButtonStates();
+        _statusCursor.Text = locked
+            ? $"已锁定图层「{_scene.LayerNameOf(handle)}」：可选中参照，不可编辑"
+            : $"已解锁图层「{_scene.LayerNameOf(handle)}」";
     }
 
     private void SetLayerHidden(ulong handle, bool hidden)

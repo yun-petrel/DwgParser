@@ -262,8 +262,13 @@ internal sealed partial class MainForm : Form
 
         short aci = _cbColor.SelectedIndex == 0 ? (short)256 : (short)_cbColor.SelectedIndex;
         var unit = new ColorEditUnit(aci, _cbColor.Text);
+        int locked = 0;
         foreach (var e in _canvas.SelectedEntities)
+        {
+            // 锁定层上的对象跳过：AutoCAD 报 "n was on a locked layer"，不整体拒绝
+            if (!_scene.IsEditable(e)) { locked++; continue; }
             unit.Record(e); // 判据与 SetEntityColor 一致，颜色没变不入栈
+        }
 
         // 以 unit.Affected 驱动改动：记录了什么就改什么，杜绝两处判据漂移
         foreach (var e in unit.Affected)
@@ -280,8 +285,8 @@ internal sealed partial class MainForm : Form
         }
 
         _statusCursor.Text = changed > 0
-            ? $"已改 {changed} 个实体的颜色（可 Ctrl+Z 撤销，仅本次会话不写入 DWG）"
-            : "颜色未变化";
+            ? $"已改 {changed} 个实体的颜色（可 Ctrl+Z 撤销，仅本次会话不写入 DWG）" + LockedNote(locked)
+            : locked > 0 ? $"颜色未变化；{locked} 个在锁定层，已跳过" : "颜色未变化";
         ResetStylePickers();
     }
 
@@ -312,8 +317,12 @@ internal sealed partial class MainForm : Form
         string layerName = _scene.LayerNameOf(handle);
 
         var unit = new LayerEditUnit(handle, layerName);
+        int locked = 0;
         foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
             unit.Record(e);
+        }
 
         // 以 unit.Affected 驱动改动，保证记录与改动一一对应
         foreach (var e in unit.Affected)
@@ -341,10 +350,13 @@ internal sealed partial class MainForm : Form
         }
 
         _statusCursor.Text = unit.Affected.Count > 0
-            ? $"已把 {unit.Affected.Count} 个实体移到「{layerName}」（可 Ctrl+Z 撤销，仅本次会话不写入 DWG）"
-            : "图层未变化";
+            ? $"已把 {unit.Affected.Count} 个实体移到「{layerName}」（可 Ctrl+Z 撤销，仅本次会话不写入 DWG）" + LockedNote(locked)
+            : locked > 0 ? $"图层未变化；{locked} 个在锁定层，已跳过" : "图层未变化";
         ResetStylePickers();
     }
+
+    /// <summary>锁定层跳过的统一回显。AutoCAD 原文是 "n was on a locked layer"。</summary>
+    private static string LockedNote(int n) => n > 0 ? $"；跳过 {n} 个（锁定层）" : "";
 
     /// <summary>把两个下拉复位到未选状态；期间抑制 SelectedIndexChanged 重复触发。</summary>
     private void ResetStylePickers()
