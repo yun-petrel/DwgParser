@@ -271,25 +271,8 @@ internal static class EntityHitTest
         return best;
     }
 
-    private static Vec2[] EllipseSamples(DwgEntity e)
-    {
-        const int n = 64;
-        double a = Math.Max(1e-9, Math.Abs(e.Radius));
-        double b = Math.Max(1e-9, a * (Math.Abs(e.WidthFactor) > 1e-9 ? Math.Abs(e.WidthFactor) : 1.0));
-        double theta = Math.Atan2(e.Start.Y, e.Start.X);
-        double cosT = Math.Cos(theta), sinT = Math.Sin(theta);
-        double start = e.StartAngle, end = e.EndAngle;
-        if (end < start) end += Math.PI * 2;
-        if (end - start < 1e-6) { start = 0; end = Math.PI * 2; }
-
-        var pts = new Vec2[n + 1];
-        for (int i = 0; i <= n; i++)
-        {
-            double t = start + (end - start) * i / n;
-            double ct = Math.Cos(t), st = Math.Sin(t);
-            pts[i] = new Vec2(e.Center.X + a * ct * cosT - b * st * sinT,
-                              e.Center.Y + a * ct * sinT + b * st * cosT);
-        }
-        return pts;
-    }
+    /// <summary>
+    /// 椭圆拾取采样统一走 EllipseGeometry，避免捕捉 / 度量 / 拾取各写一套参数化后逐渐漂移。
+    /// </summary>
+    private static Vec2[] EllipseSamples(DwgEntity e) => EllipseGeometry.Samples(e, 64);
 }

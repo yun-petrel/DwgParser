@@ -12,7 +12,8 @@ internal readonly record struct MetricsResult(double? Area, double? Perimeter, s
 
 /// <summary>
 /// 面积与周长计算（AutoCAD AREA 选择对象方式的等价子集）。
-/// 只对几何闭合的实体给面积：圆、闭合多段线、闭合样条、实体填充（SOLID/TRACE）。
+/// 只对几何闭合的实体给面积：圆、闭合椭圆、闭合多段线、闭合样条、实体填充（SOLID/TRACE）。
+/// 椭圆周长与椭圆弧长均为数值近似，会在结果 Note 中明确标注。
 /// </summary>
 internal static class GeometryMetrics
 {
@@ -27,6 +28,25 @@ internal static class GeometryMetrics
                 double r = Math.Abs(e.Radius);
                 if (r <= Eps) return new MetricsResult(null, null, "半径为 0");
                 return new MetricsResult(Math.PI * r * r, 2 * Math.PI * r, "");
+            }
+
+            case DwgEntityType.Ellipse:
+            {
+                EllipseGeometry.Axes(e, out double a, out double b);
+                if (a <= Eps) return new MetricsResult(null, null, "长半轴为 0");
+
+                // 面积 πab 是精确式；周长无初等闭式，只能给近似值并标注
+                if (EllipseGeometry.IsFull(e))
+                {
+                    double area = Math.PI * a * b;
+                    double perim = EllipseGeometry.Perimeter(a, b);
+                    return new MetricsResult(area, perim, "周长为 Ramanujan 近似");
+                }
+
+                // 椭圆弧不做面积（与「非闭合只给周长」一致），弧长按参数角区间折线累加
+                EllipseGeometry.Range(e, out double s, out double en);
+                return new MetricsResult(null, EllipseGeometry.ArcLength(e, s, en),
+                                         "椭圆弧只给周长，按折线近似");
             }
 
             case DwgEntityType.LwPolyline:

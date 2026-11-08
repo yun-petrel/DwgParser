@@ -116,6 +116,10 @@ internal static partial class SnapEngine
                 break;
             }
 
+            case DwgEntityType.Ellipse:
+                CollectEllipse(e, x, y, tol, outp);
+                break;
+
             case DwgEntityType.Arc:
             {
                 double r = Math.Abs(e.Radius);

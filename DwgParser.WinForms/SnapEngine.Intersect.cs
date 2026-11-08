@@ -58,6 +58,19 @@ internal static partial class SnapEngine
                 return;
             }
 
+            case DwgEntityType.Ellipse:
+            {
+                // 椭圆折线化后参与两两求交：96 段与圆的 48 段同级精度，且受 MaxSegmentsPerEntity 上限保护
+                if (Math.Abs(e.Radius) <= Eps) return;
+                var epts = EllipseGeometry.Samples(e, Math.Min(MaxSegmentsPerEntity, 96));
+                for (int i = 0; i + 1 < epts.Length; i++)
+                {
+                    PushNear(epts[i], epts[i + 1], x, y, tol, outp);
+                    if (outp.Count - start >= MaxSegmentsPerEntity) return;
+                }
+                return;
+            }
+
             case DwgEntityType.LwPolyline:
             case DwgEntityType.Polyline2D:
             case DwgEntityType.Spline:
