@@ -7,6 +7,7 @@ namespace DwgParser.WinForms;
 internal enum SnapKind
 {
     Endpoint,
+    Intersection,
     Midpoint,
     Center,
     Quadrant
@@ -17,9 +18,9 @@ internal readonly record struct SnapHit(Vec2 Point, SnapKind Kind, double Distan
 
 /// <summary>
 /// 对象捕捉引擎（AutoCAD OSNAP 的等价实现）。
-/// 覆盖端点、中点、圆心、象限点四类；交点与垂足不在只读查看器的必要范围内，暂不实现。
+/// 覆盖端点、交点、中点、圆心、象限点五类；垂足与切点不在只读查看器的必要范围内，暂不实现。
 /// </summary>
-internal static class SnapEngine
+internal static partial class SnapEngine
 {
     /// <summary>单次捕捉最多考察的实体数，避免大图逐实体求点导致移动卡顿。</summary>
     private const int MaxScanned = 3000;
@@ -28,7 +29,8 @@ internal static class SnapEngine
 
     private static readonly SnapKind[] Priority =
     {
-        SnapKind.Endpoint, SnapKind.Midpoint, SnapKind.Center, SnapKind.Quadrant
+        SnapKind.Endpoint, SnapKind.Intersection, SnapKind.Midpoint,
+        SnapKind.Center, SnapKind.Quadrant
     };
 
     /// <summary>
@@ -40,6 +42,7 @@ internal static class SnapEngine
         if (tolerance <= 0 || !double.IsFinite(x) || !double.IsFinite(y)) return null;
 
         var candidates = new List<SnapHit>(32);
+        var segments = new List<(Vec2 A, Vec2 B)>(64);
         int scanned = 0;
 
         foreach (var e in scene.VisibleEntities)
@@ -49,7 +52,11 @@ internal static class SnapEngine
             if (b.DistanceTo(x, y) > tolerance) continue;
             if (++scanned > MaxScanned) break;
             Collect(e, x, y, tolerance, candidates);
+            AppendNearSegments(e, x, y, tolerance, segments);
         }
+
+        // 交点必须落在光标容差内，且两段都已在容差框附近，故两两求交的规模很小
+        if (segments.Count >= 2) AddIntersections(segments, x, y, tolerance, candidates);
 
         if (candidates.Count == 0) return null;
 

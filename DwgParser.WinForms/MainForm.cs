@@ -177,6 +177,40 @@ internal sealed partial class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    /// <summary>
+    /// 面积/周长（AutoCAD AREA 的「选择对象」方式）：只对单个闭合实体给数值，
+    /// 多选或不可判定的实体给出明确原因，不猜数。
+    /// </summary>
+    private void ShowAreaOfSelection()
+    {
+        if (_scene == null)
+        {
+            _canvas.SetOverlayText(null);
+            _statusCursor.Text = "面积：未载入图纸";
+            return;
+        }
+
+        int n = _canvas.SelectionCount;
+        if (n == 0)
+        {
+            _canvas.SetOverlayText("面积：请先选中一个闭合实体");
+            _statusCursor.Text = "面积：未选中实体";
+            return;
+        }
+        if (n > 1)
+        {
+            _canvas.SetOverlayText($"面积：已选 {n} 个实体，暂只支持单个闭合实体");
+            _statusCursor.Text = "面积：多选不支持";
+            return;
+        }
+
+        var e = _canvas.Selected!;
+        var m = GeometryMetrics.Compute(e);
+        string text = $"{e.Kind} 0x{e.Handle:X6}   {GeometryMetrics.Format(m)}";
+        _canvas.SetOverlayText(text);
+        _statusCursor.Text = text;
+    }
+
     private void PromptOpen()
     {
         using var dlg = new OpenFileDialog

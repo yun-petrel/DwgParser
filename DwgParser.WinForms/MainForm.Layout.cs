@@ -11,6 +11,7 @@ internal sealed partial class MainForm
     private ToolStripButton _btnCrosshair = null!;
     private ToolStripButton _btnMeasure = null!;
     private ToolStripButton _btnSnap = null!;
+    private ToolStripButton _btnArea = null!;
     private ToolStripComboBox _cbThickness = null!;
     private SplitContainer _splitOuter = null!;
     private SplitContainer _splitInner = null!;
@@ -197,6 +198,14 @@ internal sealed partial class MainForm
         };
         _btnSnap.CheckedChanged += (_, _) => _canvas.SnapEnabled = _btnSnap.Checked;
         _toolbar.Items.Add(_btnSnap);
+
+        _btnArea = new ToolStripButton("面积")
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            ToolTipText = "计算选中实体的面积/周长（AutoCAD AREA 选择对象）：圆、闭合多段线、样条、实体填充"
+        };
+        _btnArea.Click += (_, _) => ShowAreaOfSelection();
+        _toolbar.Items.Add(_btnArea);
 
         _toolbar.Items.Add(new ToolStripLabel("线宽"));
         _cbThickness = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 56 };

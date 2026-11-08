@@ -17,6 +17,7 @@ internal sealed partial class DwgCanvas
     private bool _measureActive;
     private bool _snapEnabled = true;
     private string? _measureResult;
+    private string? _overlayText;
 
     /// <summary>测量结果文本（完成两点后由 MeasureReport 抛出同一份）。</summary>
     public event EventHandler<string>? MeasureReport;
@@ -56,6 +57,14 @@ internal sealed partial class DwgCanvas
         _measureResult = null;
         _measureCursor = null;
         _snapHit = null;
+        _overlayText = null;
+    }
+
+    /// <summary>在画布左上角常驻一段度量文本（面积/周长结果），传 null 清除。</summary>
+    public void SetOverlayText(string? text)
+    {
+        _overlayText = text;
+        Invalidate();
     }
 
     /// <summary>测距模式下左键取点；返回 true 表示事件已被测量环节消费。</summary>
@@ -145,7 +154,11 @@ internal sealed partial class DwgCanvas
     private void DrawMeasureOverlay(Graphics g)
     {
         if (_measureActive && _snapHit is { } snap) DrawSnapMarker(g, snap);
-        if (!_measureActive) return;
+        if (!_measureActive)
+        {
+            if (_overlayText != null) DrawLabel(g, 16, 40, _overlayText);
+            return;
+        }
 
         if (_measurePoints.Count >= 1)
         {
@@ -202,6 +215,10 @@ internal sealed partial class DwgCanvas
             case SnapKind.Center:
                 g.DrawEllipse(pen, s.X - r, s.Y - r, r * 2, r * 2);
                 break;
+            case SnapKind.Intersection:
+                g.DrawLine(pen, s.X - r, s.Y - r, s.X + r, s.Y + r);
+                g.DrawLine(pen, s.X - r, s.Y + r, s.X + r, s.Y - r);
+                break;
             default:
                 g.DrawPolygon(pen, new[]
                 {
@@ -251,6 +268,7 @@ internal sealed partial class DwgCanvas
     private static string SnapName(SnapKind kind) => kind switch
     {
         SnapKind.Endpoint => "端点",
+        SnapKind.Intersection => "交点",
         SnapKind.Midpoint => "中点",
         SnapKind.Center => "圆心",
         SnapKind.Quadrant => "象限点",
