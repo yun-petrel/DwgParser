@@ -42,6 +42,8 @@ FAIL/BLOCKED 则退出码 1（无 fixture 时 G2-G4 必须 BLOCKED，不得报�
 3. 产物写入 out/gate/，与 gates.ps1 一致；不触碰 out/base/manifest.json。
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 import argparse
 import hashlib
 import json
@@ -59,6 +61,7 @@ TESTS_EXE = ""
 GATE_DIR = ""
 ENV = {}
 RESULTS = []
+JOBS = 8
 
 FAST_GATES = ["G1", "G2", "G3", "G4", "G7", "G11", "G12"]
 
@@ -358,6 +361,30 @@ def gate_g7():
 VERSIONS = ["AC1015", "AC1018", "AC1021", "AC1024", "AC1027", "AC1032"]
 
 
+def _g8_combo(f, ver, src_json):
+    """单组 fixture x 版本：转换 → 回读 → 比对 ltscale/celtscale。线程安全（独立产物、独立子进程）。"""
+    stem, src = f.get("stem"), src_of(f)
+    combo = "{0}:{1}".format(stem, ver)
+    out_dwg = os.path.join(GATE_DIR, "{0}.g8.{1}.dwg".format(stem, ver))
+    reread = os.path.join(GATE_DIR, "{0}.g8.{1}.json".format(stem, ver))
+    bad = None
+    rc, _ = run([CLI, src, "--convert", ver, "--output", out_dwg], timeout=600)
+    if rc != 0:
+        bad = "convert rc={0}".format(rc)
+    else:
+        rc, _ = run([CLI, out_dwg, "--json", reread], timeout=600)
+        if rc != 0:
+            bad = "reread rc={0}".format(rc)
+        else:
+            rj = load_json(reread)
+            if rj and src_json:
+                for key in ("ltscale", "celtscale"):
+                    sv, rv = src_json.get(key), rj.get(key)
+                    if sv is not None and rv is not None and sv != rv:
+                        bad = "{0} 退化 {1}->{2}".format(key, sv, rv)
+    return combo, bad
+
+
 def gate_g8():
     data = manifest()
     if data is None:
@@ -370,43 +397,39 @@ def gate_g8():
     known = set(data.get("g8KnownBad") or [])
     new_bad, known_bad, recovered = [], [], []
 
+    combos = []
     for f in fx:
-        stem, src = f.get("stem"), src_of(f)
+        src = src_of(f)
         if not os.path.exists(src):
             continue
         src_json = load_json(base_of(f, "json"))
         for ver in VERSIONS:
-            combo = "{0}:{1}".format(stem, ver)
-            out_dwg = os.path.join(GATE_DIR, "{0}.g8.{1}.dwg".format(stem, ver))
-            reread = os.path.join(GATE_DIR, "{0}.g8.{1}.json".format(stem, ver))
-            bad = None
-            rc, _ = run([CLI, src, "--convert", ver, "--output", out_dwg], timeout=600)
-            if rc != 0:
-                bad = "convert rc={0}".format(rc)
-            else:
-                rc, _ = run([CLI, out_dwg, "--json", reread], timeout=600)
-                if rc != 0:
-                    bad = "reread rc={0}".format(rc)
-                else:
-                    rj = load_json(reread)
-                    if rj and src_json:
-                        for key in ("ltscale", "celtscale"):
-                            sv, rv = src_json.get(key), rj.get(key)
-                            if sv is not None and rv is not None and sv != rv:
-                                bad = "{0} 退化 {1}->{2}".format(key, sv, rv)
-            if bad:
-                (known_bad if combo in known else new_bad).append(
-                    "{0}({1} {2})".format(combo, bad, "已知坏" if combo in known else "新坏"))
-            elif combo in known:
-                recovered.append(combo)
+            combos.append((f, ver, src_json))
+
+    t_g8 = time.time()
+    # 并行：每组独立产物路径、独立子进程，互不共享状态；--jobs 1 即等价串行
+    workers = max(1, min(JOBS, len(combos) or 1))
+    if workers == 1:
+        results = [_g8_combo(f, ver, sj) for f, ver, sj in combos]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda t: _g8_combo(*t), combos))
+    cost = time.time() - t_g8
+
+    for combo, bad in results:
+        if bad:
+            (known_bad if combo in known else new_bad).append(
+                "{0}({1} {2})".format(combo, bad, "已知坏" if combo in known else "新坏"))
+        elif combo in known:
+            recovered.append(combo)
 
     if recovered:
         add("G8", "FAIL", "组合已修复但仍在 g8KnownBad 名单（请摘除）: " + "; ".join(recovered))
     elif new_bad:
         add("G8", "FAIL", "新坏组合: " + "; ".join(new_bad))
     else:
-        add("G8", "PASS", "跨版本矩阵 {0}x{1}（已知坏挂名单 {2} 项）".format(
-            len(fx), len(VERSIONS), len(known_bad)))
+        add("G8", "PASS", "跨版本矩阵 {0}x{1}（已知坏挂名单 {2} 项，并行 {3} 路，{4:.1f}s）".format(
+            len(fx), len(VERSIONS), len(known_bad), workers, cost))
 
 
 # --------------------------------------------------------------------------
@@ -681,7 +704,7 @@ GATE_DESC = {
 
 
 def main(argv=None):
-    global REPO, DOTNET, CLI, TESTS_EXE, GATE_DIR, ENV
+    global REPO, DOTNET, CLI, TESTS_EXE, GATE_DIR, ENV, JOBS
 
     parser = argparse.ArgumentParser(
         description="gates.ps1 的纯 Python 等价实现（PowerShell 受限环境用）")
@@ -693,6 +716,8 @@ def main(argv=None):
                         help="跑完清理 out/gate 产物")
     parser.add_argument("--json", dest="json_out", default="",
                         help="把结果写成 JSON 报告（CI/agent 消费）")
+    parser.add_argument("--jobs", type=int, default=0,
+                        help="G8 并行路数，默认 8（1=等价串行；上限 min(16, CPU)）")
     args = parser.parse_args(argv)
 
     REPO = os.path.abspath(args.repo) if args.repo else os.path.abspath(
@@ -706,6 +731,7 @@ def main(argv=None):
                              "net8.0-windows", "DwgParser.Tests.exe")
     GATE_DIR = os.path.join(REPO, "out", "gate")
     os.makedirs(GATE_DIR, exist_ok=True)
+    JOBS = args.jobs if args.jobs > 0 else min(8, os.cpu_count() or 4)
 
     sel = args.gate.strip().lower()
     if sel == "list":
@@ -736,6 +762,7 @@ def main(argv=None):
     print("cli    : " + CLI + ("" if os.path.exists(CLI) else "  (未构建)"))
     print("tests  : " + TESTS_EXE + ("" if os.path.exists(TESTS_EXE) else "  (未构建)"))
     print("gates  : " + ",".join(selected))
+    print("jobs   : {0}（G8 并行路数）".format(JOBS))
     print("-" * 72, flush=True)
 
     t0 = time.time()
