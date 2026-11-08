@@ -4,7 +4,7 @@ using DwgParser.Core.Objects;
 
 namespace DwgParser.WinForms;
 
-internal sealed class DwgCanvas : Control
+internal sealed partial class DwgCanvas : Control
 {
     private const int ClickSlopPx = 4;
     private const int PickTolerancePx = 6;
@@ -101,6 +101,7 @@ internal sealed class DwgCanvas : Control
         _history.Clear();
         _marqueePending = false;
         _marqueeActive = false;
+        MeasureReset();
         _bitmapDirty = true;
         if (scene != null)
         {
@@ -260,6 +261,7 @@ internal sealed class DwgCanvas : Control
 
         DrawSelection(g);
         DrawMarquee(g);
+        DrawMeasureOverlay(g);
         DrawCrosshair(g);
     }
 
@@ -451,6 +453,7 @@ internal sealed class DwgCanvas : Control
 
         if (e.Button == MouseButtons.Left)
         {
+            if (MeasureHandleMouseDown(e)) return;
             _marqueePending = true;
             _marqueeActive = false;
             _marqueeStart = e.Location;
@@ -463,7 +466,8 @@ internal sealed class DwgCanvas : Control
         base.OnMouseMove(e);
 
         _mousePos = e.Location;
-        if (_crosshair && _mouseInside) Invalidate();
+        MeasureHandleMouseMove(e);
+        if ((_crosshair || _measureActive) && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -578,6 +582,7 @@ internal sealed class DwgCanvas : Control
     {
         if (keyData == Keys.Escape)
         {
+            if (MeasureHandleEscape()) return true;
             if (_marqueeActive || _marqueePending)
             {
                 _marqueeActive = false;

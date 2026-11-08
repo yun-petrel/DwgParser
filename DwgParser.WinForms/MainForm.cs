@@ -58,6 +58,7 @@ internal sealed partial class MainForm : Form
     private void WireEvents()
     {
         _canvas.SelectionChanged += (_, _) => OnSelectionChanged();
+        _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
         _canvas.CursorMoved += (_, p) => _statusCursor.Text =
             string.Format("X = {0:0.####}   Y = {1:0.####}", p.X, p.Y);
         _canvas.ViewChanged += (_, _) => _statusView.Text = _canvas.View.Describe();
@@ -163,6 +164,17 @@ internal sealed partial class MainForm : Form
             MessageBox.Show(this, "剪贴板被其他程序占用，复制失败。", "提示",
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    /// <summary>F3 = 对象捕捉总开关（AutoCAD OSNAP 默认热键）。</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F3)
+        {
+            _btnSnap.Checked = !_btnSnap.Checked;
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void PromptOpen()

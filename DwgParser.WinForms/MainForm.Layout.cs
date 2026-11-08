@@ -9,6 +9,8 @@ internal sealed partial class MainForm
     private ToolStripMenuItem _miDark = null!;
     private ToolStripButton _btnDark = null!;
     private ToolStripButton _btnCrosshair = null!;
+    private ToolStripButton _btnMeasure = null!;
+    private ToolStripButton _btnSnap = null!;
     private ToolStripComboBox _cbThickness = null!;
     private SplitContainer _splitOuter = null!;
     private SplitContainer _splitInner = null!;
@@ -168,6 +170,33 @@ internal sealed partial class MainForm
         };
         _btnCrosshair.CheckedChanged += (_, _) => _canvas.CrosshairEnabled = _btnCrosshair.Checked;
         _toolbar.Items.Add(_btnCrosshair);
+
+        _toolbar.Items.Add(new ToolStripSeparator());
+
+        _btnMeasure = new ToolStripButton("测距")
+        {
+            CheckOnClick = true,
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            ToolTipText = "两点测距（AutoCAD DIST）：左键取两点，第三次点击重新开始，Esc 退出"
+        };
+        _btnMeasure.CheckedChanged += (_, _) =>
+        {
+            _canvas.MeasureActive = _btnMeasure.Checked;
+            _statusCursor.Text = _btnMeasure.Checked
+                ? "测距：指定第一点（Esc 退出）"
+                : "";
+        };
+        _toolbar.Items.Add(_btnMeasure);
+
+        _btnSnap = new ToolStripButton("捕捉")
+        {
+            CheckOnClick = true,
+            Checked = true,
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            ToolTipText = "对象捕捉 OSNAP（F3）：端点/中点/圆心/象限点"
+        };
+        _btnSnap.CheckedChanged += (_, _) => _canvas.SnapEnabled = _btnSnap.Checked;
+        _toolbar.Items.Add(_btnSnap);
 
         _toolbar.Items.Add(new ToolStripLabel("线宽"));
         _cbThickness = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 56 };
