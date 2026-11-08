@@ -666,6 +666,27 @@ internal sealed partial class MainForm : Form
         _btnDark.Checked = dark;
     }
 
+    /// <summary>
+    /// 设置锁定层淡显百分比（LAYLOCKFADECTL，AutoCAD 有效 0-90，0 = 不淡化）。
+    /// 只改渲染参数、不动场景数据，一次重绘即生效——锁定对象仍在原层、仍可选、仍可捕捉。
+    /// </summary>
+    private void SetLockFade(int pct)
+    {
+        pct = Math.Clamp(pct, 0, 90);
+        if (_canvas.Surface.LockFadePercent == pct)
+        {
+            UpdateLockFadeChecks();
+            return;
+        }
+
+        _canvas.Surface.LockFadePercent = pct;
+        UpdateLockFadeChecks();
+        _canvas.InvalidateRender();
+        _statusCursor.Text = pct == 0
+            ? "锁定层淡显：关闭（LAYLOCKFADECTL = 0）"
+            : $"锁定层淡显：{pct}%（LAYLOCKFADECTL = {pct}）";
+    }
+
     private void PromptExport(string kind)
     {
         if (_scene == null) { WarnNoScene(); return; }

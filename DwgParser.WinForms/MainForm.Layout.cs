@@ -9,6 +9,7 @@ internal sealed partial class MainForm
     private ToolStrip _toolbar = null!;
     private StatusStrip _status = null!;
     private ToolStripMenuItem _miDark = null!;
+    private ToolStripMenuItem _miLockFade = null!;
     private ToolStripButton _btnDark = null!;
     private ToolStripButton _btnCrosshair = null!;
     private ToolStripButton _btnMeasure = null!;
@@ -161,6 +162,18 @@ internal sealed partial class MainForm
         _miDark.CheckedChanged += (_, _) => SetDark(_miDark.Checked);
         view.DropDownItems.Add(_miDark);
 
+        // LAYLOCKFADECTL：AutoCAD 用命令行变量改，这里落成四档互斥勾选
+        _miLockFade = new ToolStripMenuItem("锁定层淡显");
+        foreach (int pct in LockFadeLevels)
+        {
+            int level = pct;
+            var item = new ToolStripMenuItem(level == 0 ? "不淡化" : $"{level}%") { Tag = level };
+            item.Click += (_, _) => SetLockFade(level);
+            _miLockFade.DropDownItems.Add(item);
+        }
+        view.DropDownItems.Add(_miLockFade);
+        UpdateLockFadeChecks();
+
         var help = new ToolStripMenuItem("帮助(&H)");
         help.DropDownItems.Add(Item("关于", Keys.None, (_, _) => ShowAbout()));
 
@@ -293,6 +306,19 @@ internal sealed partial class MainForm
         _status.Items.Add(_statusCoords);
         _status.Items.Add(_statusCursor);
         _status.Items.Add(_statusView);
+    }
+
+    /// <summary>锁定层淡显的可选档位（%）。0 = 不淡化，对应 LAYLOCKFADECTL 的 0-90 语义。</summary>
+    private static readonly int[] LockFadeLevels = { 0, 25, 50, 75 };
+
+    /// <summary>按当前渲染参数刷新四档勾选。AutoCAD 用变量表达该状态，这里用互斥勾选。</summary>
+    private void UpdateLockFadeChecks()
+    {
+        if (_miLockFade is null) return;
+        int pct = _canvas?.Surface?.LockFadePercent ?? 50;
+        foreach (ToolStripItem it in _miLockFade.DropDownItems)
+            if (it is ToolStripMenuItem mi)
+                mi.Checked = mi.Tag is int level && level == pct;
     }
 
     private static ToolStripMenuItem Item(string text, Keys shortcut, EventHandler onClick)
