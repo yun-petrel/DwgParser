@@ -583,6 +583,15 @@ def gate_g9():
 # --------------------------------------------------------------------------
 # G10: 只读诊断模式冒烟
 # --------------------------------------------------------------------------
+def _g10_one(task):
+    """单个 fixture × 单模式/单附加输出的冒烟。返回失败描述或 None。"""
+    stem, src, extra = task
+    rc, _ = run([CLI, src] + extra, timeout=600)
+    if rc != 0:
+        return "{0}{1} rc={2}".format(stem, extra[0], rc)
+    return None
+
+
 def gate_g10():
     fx = fixtures()
     if fx is None:
@@ -591,33 +600,66 @@ def gate_g10():
     if not cli_ready():
         add("G10", "BLOCKED", "CLI 未构建")
         return
-    fail = []
+
+    tasks = []
     for f in fx:
         src = src_of(f)
         if not os.path.exists(src):
             continue
+        stem = f.get("stem")
         for mode in ("--strings", "--classes", "--eedaudit", "--fieldize"):
-            rc, _ = run([CLI, src, mode], timeout=600)
-            if rc != 0:
-                fail.append("{0}{1} rc={2}".format(f.get("stem"), mode, rc))
+            tasks.append((stem, src, [mode]))
+
     acis = next((f for f in fx if f.get("sourceVersion") == "AC1027"
                  and os.path.exists(src_of(f))), None)
     if acis:
-        src = src_of(acis)
-        for extra in (["--acis", os.path.join(GATE_DIR, "g10.sab")],
-                      ["--preview", os.path.join(GATE_DIR, "g10.bmp")]):
-            rc, _ = run([CLI, src] + extra, timeout=600)
-            if rc != 0:
-                fail.append("{0}{1} rc={2}".format(acis.get("stem"), extra[0], rc))
+        src, stem = src_of(acis), acis.get("stem")
+        tasks.append((stem, src, ["--acis", os.path.join(GATE_DIR, "g10.sab")]))
+        tasks.append((stem, src, ["--preview", os.path.join(GATE_DIR, "g10.bmp")]))
+
+    # 并行：每次调用是独立子进程、写独立产物（或只读），无共享状态
+    workers = max(1, min(JOBS, len(tasks) or 1))
+    if workers == 1:
+        results = [_g10_one(t) for t in tasks]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_g10_one, tasks))
+
+    fail = [r for r in results if r]
     if fail:
         add("G10", "FAIL", "; ".join(fail))
     else:
-        add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize + acis/preview）全 rc=0")
+        add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize + acis/preview）"
+                           "全 rc=0（{0} 次调用，并行 {1} 路）".format(len(tasks), workers))
 
 
 # --------------------------------------------------------------------------
 # G11: PNG-L 分层渲染（哈希严格比对，漂移则像素差分容差 2000）
 # --------------------------------------------------------------------------
+def _g11_one(f):
+    """单 fixture 的 PNG-L 渲染 + 哈希/像素差分，返回 (kind, msg)。kind ∈ pass/tol/fail/None。"""
+    stem, src = f.get("stem"), src_of(f)
+    if not os.path.exists(src):
+        return (None, None)
+    baseline = base_of(f, "pngL")
+    if not os.path.exists(baseline):
+        return ("fail", stem + ":基线 pngL 文件缺失")
+    out_png = os.path.join(GATE_DIR, stem + ".g11.pngL")
+    rc, _ = run([CLI, src, "--pngL", out_png], timeout=600)
+    if rc != 0:
+        return ("fail", "{0}:pngL rc={1}".format(stem, rc))
+    if sha256(out_png) == (f.get("pngLSha256") or "").lower():
+        return ("pass", None)
+    pngdiff = os.path.join(REPO, "tools", "gates", "pngdiff.py")
+    rc2, diff_out = run([sys.executable, pngdiff, out_png, baseline, "2000"], timeout=600)
+    line = (diff_out.strip().splitlines() or [""])[0]
+    if rc2 == 0:
+        return ("tol", "{0}({1})".format(stem, line))
+    if rc2 == 2:
+        return ("fail", "{0}:{1}".format(stem, line))
+    return ("fail", "{0}:超容差 {1}".format(stem, line))
+
+
 def gate_g11():
     fx = fixtures()
     if fx is None:
@@ -626,39 +668,32 @@ def gate_g11():
     if not cli_ready():
         add("G11", "BLOCKED", "CLI 未构建")
         return
-    pngdiff = os.path.join(REPO, "tools", "gates", "pngdiff.py")
+
+    # 并行：每个 fixture 写独立 pngL 产物，pngdiff 只读比对，互不干扰
+    workers = max(1, min(JOBS, len(fx) or 1))
+    if workers == 1:
+        results = [_g11_one(f) for f in fx]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_g11_one, fx))
+
     fail, tol, exact = [], [], 0
-    for f in fx:
-        stem, src = f.get("stem"), src_of(f)
-        if not os.path.exists(src):
-            continue
-        baseline = base_of(f, "pngL")
-        if not os.path.exists(baseline):
-            fail.append(stem + ":基线 pngL 文件缺失")
-            continue
-        out_png = os.path.join(GATE_DIR, stem + ".g11.pngL")
-        rc, _ = run([CLI, src, "--pngL", out_png], timeout=600)
-        if rc != 0:
-            fail.append("{0}:pngL rc={1}".format(stem, rc))
-            continue
-        if sha256(out_png) == (f.get("pngLSha256") or "").lower():
+    for kind, msg in results:
+        if kind == "fail":
+            fail.append(msg)
+        elif kind == "tol":
+            tol.append(msg)
+        elif kind == "pass":
             exact += 1
-            continue
-        rc2, diff_out = run([sys.executable, pngdiff, out_png, baseline, "2000"], timeout=600)
-        line = (diff_out.strip().splitlines() or [""])[0]
-        if rc2 == 0:
-            tol.append("{0}({1})".format(stem, line))
-        elif rc2 == 2:
-            fail.append("{0}:{1}".format(stem, line))
-        else:
-            fail.append("{0}:超容差 {1}".format(stem, line))
+
     if fail:
         add("G11", "FAIL", "; ".join(fail))
     elif tol:
-        add("G11", "PASS", "分层渲染像素差分（哈希漂移 {0} 项落容差内: {1}）".format(
-            len(tol), "; ".join(tol)))
+        add("G11", "PASS", "分层渲染像素差分（哈希漂移 {0} 项落容差内: {1}；并行 {2} 路）".format(
+            len(tol), "; ".join(tol), workers))
     else:
-        add("G11", "PASS", "分层渲染 PNG-L 全 fixture 哈希=基线（{0} 项）".format(exact))
+        add("G11", "PASS", "分层渲染 PNG-L 全 fixture 哈希=基线（{0} 项，并行 {1} 路）".format(
+            exact, workers))
 
 
 # --------------------------------------------------------------------------
