@@ -175,6 +175,17 @@ internal sealed partial class MainForm : Form
             _btnSnap.Checked = !_btnSnap.Checked;
             return true;
         }
+        // Ctrl+Shift+Z 留给视图历史（画布侧处理），这里只认不带 Shift 的组合
+        if (keyData == (Keys.Control | Keys.Z))
+        {
+            UndoEdit();
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.Y))
+        {
+            RedoEdit();
+            return true;
+        }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -229,20 +240,26 @@ internal sealed partial class MainForm : Form
         }
 
         short aci = _cbColor.SelectedIndex == 0 ? (short)256 : (short)_cbColor.SelectedIndex;
-        int changed = 0;
+        var unit = new ColorEditUnit(aci);
         foreach (var e in _canvas.SelectedEntities)
-            if (_scene.SetEntityColor(e, aci))
-                changed++;
+            unit.Record(e); // 判据与 SetEntityColor 一致，颜色没变不入栈
 
+        // 以 unit.Affected 驱动改动：记录了什么就改什么，杜绝两处判据漂移
+        foreach (var e in unit.Affected)
+            _scene.SetEntityColor(e, aci);
+
+        int changed = unit.Affected.Count;
         if (changed > 0)
         {
+            _editHistory.Push(unit);
             _canvas.InvalidateRender();
-            foreach (var e in _canvas.SelectedEntities) UpdateListRow(e);
+            foreach (var e in unit.Affected) UpdateListRow(e);
             RefreshProperties();
+            UpdateEditMenuState();
         }
 
         _statusCursor.Text = changed > 0
-            ? $"已改 {changed} 个实体的颜色（仅本次会话，不写入 DWG）"
+            ? $"已改 {changed} 个实体的颜色（可 Ctrl+Z 撤销，仅本次会话不写入 DWG）"
             : "颜色未变化";
         ResetStylePickers();
     }
@@ -273,16 +290,20 @@ internal sealed partial class MainForm : Form
         ulong handle = _layerTargetHandles[index];
         string layerName = _scene.LayerNameOf(handle);
 
-        var affected = new List<DwgEntity>();
+        var unit = new LayerEditUnit(handle);
         foreach (var e in _canvas.SelectedEntities)
-            if (_scene.MoveEntityToLayer(e, handle))
-                affected.Add(e);
+            unit.Record(e);
 
-        if (affected.Count > 0)
+        // 以 unit.Affected 驱动改动，保证记录与改动一一对应
+        foreach (var e in unit.Affected)
+            _scene.MoveEntityToLayer(e, handle);
+
+        if (unit.Affected.Count > 0)
         {
+            _editHistory.Push(unit);
             _scene.RefreshVisibility();
 
-            foreach (var e in affected) UpdateListRow(e);
+            foreach (var e in unit.Affected) UpdateListRow(e);
 
             // 落到已关闭图层上的实体必须离开选择集，否则还能改看不见的东西
             var keep = new List<DwgEntity>();
@@ -295,10 +316,11 @@ internal sealed partial class MainForm : Form
             _canvas.InvalidateRender();
             RefreshProperties();
             UpdateLayerButtonStates();
+            UpdateEditMenuState();
         }
 
-        _statusCursor.Text = affected.Count > 0
-            ? $"已把 {affected.Count} 个实体移到「{layerName}」（仅本次会话，不写入 DWG）"
+        _statusCursor.Text = unit.Affected.Count > 0
+            ? $"已把 {unit.Affected.Count} 个实体移到「{layerName}」（可 Ctrl+Z 撤销，仅本次会话不写入 DWG）"
             : "图层未变化";
         ResetStylePickers();
     }
@@ -335,6 +357,7 @@ internal sealed partial class MainForm : Form
         try
         {
             var scene = DwgScene.Load(path);
+            ResetEditHistory(); // 旧图的实体引用不能留到新图
             _scene = scene;
             _canvas.SetScene(scene);
             RefreshEntityList();

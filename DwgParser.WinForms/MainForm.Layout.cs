@@ -4,6 +4,8 @@ namespace DwgParser.WinForms;
 internal sealed partial class MainForm
 {
     private MenuStrip _menu = null!;
+    private ToolStripMenuItem _miUndo = null!;
+    private ToolStripMenuItem _miRedo = null!;
     private ToolStrip _toolbar = null!;
     private StatusStrip _status = null!;
     private ToolStripMenuItem _miDark = null!;
@@ -136,6 +138,16 @@ internal sealed partial class MainForm
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(Item("退出", Keys.Alt | Keys.F4, (_, _) => Close()));
 
+        // 快捷键只由 ProcessCmdKey 派发，这里仅作显示，避免菜单与窗体双路径重复触发
+        _miUndo = new ToolStripMenuItem("撤销") { ShortcutKeyDisplayString = "Ctrl+Z", Enabled = false };
+        _miUndo.Click += (_, _) => UndoEdit();
+        _miRedo = new ToolStripMenuItem("重做") { ShortcutKeyDisplayString = "Ctrl+Y", Enabled = false };
+        _miRedo.Click += (_, _) => RedoEdit();
+
+        var edit = new ToolStripMenuItem("编辑(&E)");
+        edit.DropDownItems.Add(_miUndo);
+        edit.DropDownItems.Add(_miRedo);
+
         var view = new ToolStripMenuItem("视图(&V)");
         view.DropDownItems.Add(Item("适应窗口", Keys.Control | Keys.D0, (_, _) => _canvas.FitToDrawing()));
         view.DropDownItems.Add(Item("放大", Keys.Control | Keys.Oemplus, (_, _) => _canvas.ZoomBy(1.25)));
@@ -151,6 +163,7 @@ internal sealed partial class MainForm
         help.DropDownItems.Add(Item("关于", Keys.None, (_, _) => ShowAbout()));
 
         _menu.Items.Add(file);
+        _menu.Items.Add(edit);
         _menu.Items.Add(view);
         _menu.Items.Add(help);
     }
