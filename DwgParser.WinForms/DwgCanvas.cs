@@ -105,7 +105,7 @@ internal sealed partial class DwgCanvas : Control
         _bitmapDirty = true;
         if (scene != null)
         {
-            var b = scene.Bounds;
+            var b = scene.VisibleBounds();
             _view.Fit(b.MinX, b.MinY, b.MaxX, b.MaxY, ClientSize.Width, ClientSize.Height);
         }
         SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -122,7 +122,7 @@ internal sealed partial class DwgCanvas : Control
     public void FitToDrawing()
     {
         if (_scene == null) return;
-        var b = _scene.Bounds;
+        var b = _scene.VisibleBounds();
         PushViewSnapshot();
         _view.Fit(b.MinX, b.MinY, b.MaxX, b.MaxY, ClientSize.Width, ClientSize.Height);
         OnViewChanged();

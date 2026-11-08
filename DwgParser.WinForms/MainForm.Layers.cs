@@ -8,6 +8,12 @@ internal sealed partial class MainForm
 {
     private ulong? _activeLayer;
 
+    /// <summary>
+    /// 冻结层用的斜体字。只建一次——若每次刷新层按钮都 new Font 再赋给按钮，
+    /// 旧 Font 没人 Dispose，长时间开关图层会累积 GDI 句柄。
+    /// </summary>
+    private Font _layerItalicFont = null!;
+
     private const int MaxLabelChars = 4;
 
     private static readonly Color LayerAllBase = Color.FromArgb(72, 72, 82);
@@ -37,6 +43,8 @@ internal sealed partial class MainForm
 
     private void BuildLayerBar()
     {
+        _layerItalicFont = new Font(Font, FontStyle.Italic);
+
         int charW = TextRenderer.MeasureText("国", Font).Width;
         int charH = TextRenderer.MeasureText("国", Font).Height;
 
@@ -201,7 +209,19 @@ internal sealed partial class MainForm
         if (_activeLayer == handle) return;
 
         _activeLayer = handle;
-        _scene.ShowOnlyLayer(handle);
+
+        // 只看某层时必须能看见它：AutoCAD 的 LAYISO 同样会自动打开并解冻目标层。
+        // 反之回到「所有图层」时一并解冻——否则按钮看似生效，画面上仍少着冻结层。
+        if (handle is { } target)
+        {
+            _scene.SetLayerHidden(target, false);
+            _scene.SetLayerFrozen(target, false);
+            _scene.ShowOnlyLayer(target);
+        }
+        else
+        {
+            _scene.ShowAllLayers();
+        }
 
         if (handle is { } only)
         {
@@ -221,19 +241,38 @@ internal sealed partial class MainForm
     private void UpdateLayerButtonStates()
     {
         bool all = _activeLayer is null;
-        ApplyLayerButtonState(_btnAllLayers, LayerAllBase, all, false);
+        ApplyLayerButtonState(_btnAllLayers, LayerAllBase, all, false, false);
 
         foreach (Control c in _layerFlow.Controls)
         {
             if (c is not Button b || b.Tag is not LayerButtonInfo info) continue;
             bool hidden = _scene?.IsLayerHidden(info.Handle) ?? false;
-            ApplyLayerButtonState(b, info.Base, !all && _activeLayer == info.Handle, hidden);
-            _layerTip.SetToolTip(b, hidden ? info.Label + "（已关闭，右键可打开）" : info.Label);
+            bool frozen = _scene?.IsLayerFrozen(info.Handle) ?? false;
+            bool active = !all && _activeLayer == info.Handle;
+            ApplyLayerButtonState(b, info.Base, active, hidden, frozen);
+
+            string tip = info.Label;
+            if (frozen) tip += "（已冻结：不显示，也不参与适应窗口；右键可解冻）";
+            else if (hidden) tip += "（已关闭，右键可打开）";
+            _layerTip.SetToolTip(b, tip);
         }
     }
 
-    private static void ApplyLayerButtonState(Button b, Color baseColor, bool active, bool hidden)
+    /// <summary>
+    /// 三态：正常 / 关闭（暗底灰字）/ 冻结（更暗 + 斜体）。
+    /// 冻结比关闭再退一档，用户要能一眼分出「只是不显示」和「连适应窗口都不参与」。
+    /// </summary>
+    private void ApplyLayerButtonState(Button b, Color baseColor, bool active, bool hidden, bool frozen)
     {
+        if (frozen)
+        {
+            b.BackColor = Color.FromArgb(40, 40, 46);
+            b.ForeColor = Color.FromArgb(88, 92, 112);
+            b.Font = _layerItalicFont;
+            return;
+        }
+
+        b.Font = Font;
         if (hidden)
         {
             b.BackColor = Color.FromArgb(52, 52, 54);
@@ -256,15 +295,26 @@ internal sealed partial class MainForm
         {
             menu.Items.Clear();
             bool hidden = _scene?.IsLayerHidden(handle) ?? false;
+            bool frozen = _scene?.IsLayerFrozen(handle) ?? false;
+
+            var freeze = new ToolStripMenuItem(frozen ? "解冻此图层" : "冻结此图层");
+            freeze.Enabled = _activeLayer != handle;   // AutoCAD 同样不允许冻结当前图层
+            freeze.Click += (_, _) => SetLayerFrozen(handle, !frozen);
+            menu.Items.Add(freeze);
 
             var toggle = new ToolStripMenuItem(hidden ? "打开此图层" : "关闭此图层");
             toggle.Click += (_, _) => SetLayerHidden(handle, !hidden);
             menu.Items.Add(toggle);
 
             var only = new ToolStripMenuItem("仅显示此图层");
-            only.Enabled = !hidden;
+            only.Enabled = !hidden && !frozen;
             only.Click += (_, _) => SelectLayerFilter(handle);
             menu.Items.Add(only);
+
+            var thaw = new ToolStripMenuItem("解冻全部图层");
+            thaw.Enabled = _scene != null;
+            thaw.Click += (_, _) => ThawAllLayers();
+            menu.Items.Add(thaw);
 
             var all = new ToolStripMenuItem("显示全部图层");
             all.Click += (_, _) => SelectLayerFilter(null);
@@ -300,6 +350,55 @@ internal sealed partial class MainForm
         UpdateLayerButtonStates();
         _canvas.InvalidateRender();
         RefreshStatus();
+    }
+
+    /// <summary>
+    /// 冻结/解冻。收尾流程与关闭一致（不可见层上的实体必须离开选择集），
+    /// 差别在「当前筛选层不许冻结」与提示语——AutoCAD 同样拒绝冻结当前图层。
+    /// </summary>
+    private void SetLayerFrozen(ulong handle, bool frozen)
+    {
+        if (_scene == null) return;
+
+        if (frozen && _activeLayer == handle)
+        {
+            _statusCursor.Text = "冻结：当前筛选层不能冻结，先切到「所有图层」";
+            return;
+        }
+
+        if (!_scene.SetLayerFrozen(handle, frozen)) return;
+
+        var keep = new List<DwgEntity>();
+        foreach (var e in _canvas.SelectedEntities)
+            if (!_scene.IsLayerFrozen(e.LayerHandle))
+                keep.Add(e);
+        if (keep.Count != _canvas.SelectionCount)
+            _canvas.SelectEntities(keep, false);
+
+        UpdateLayerButtonStates();
+        _canvas.InvalidateRender();
+        RefreshStatus();
+
+        _statusCursor.Text = frozen
+            ? $"已冻结图层「{_scene.LayerNameOf(handle)}」，适应窗口将忽略它"
+            : $"已解冻图层「{_scene.LayerNameOf(handle)}」";
+    }
+
+    /// <summary>LAYTHW 等价：一次解冻全部冻结层。</summary>
+    private void ThawAllLayers()
+    {
+        if (_scene == null) return;
+
+        int n = 0;
+        foreach (var layer in _scene.Layers)
+            if (_scene.IsLayerFrozen(layer.Handle) && _scene.SetLayerFrozen(layer.Handle, false))
+                n++;
+
+        UpdateLayerButtonStates();
+        _canvas.InvalidateRender();
+        RefreshStatus();
+
+        _statusCursor.Text = n > 0 ? $"已解冻 {n} 个图层" : "没有冻结的图层";
     }
 
     private void CopyToClipboard(string text)

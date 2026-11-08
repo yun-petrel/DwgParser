@@ -29,7 +29,9 @@ internal sealed class DwgScene
     private readonly List<DwgEntity> _all;
     private readonly List<DwgEntity> _visible = new();
     private readonly HashSet<ulong> _hiddenLayers = new();
+    private readonly HashSet<ulong> _frozenLayers = new();
     private readonly Dictionary<DwgEntity, Bounds2> _bounds = new();
+    private Bounds2? _visibleBounds;
     private readonly Dictionary<ulong, string> _layerNames = new();
     private RenderContext? _ctx;
     private IReadOnlyList<ShxFont>? _bypass;
@@ -92,6 +94,8 @@ internal sealed class DwgScene
 
     public bool IsLayerHidden(ulong handle) => _hiddenLayers.Contains(handle);
 
+    public bool IsLayerFrozen(ulong handle) => _frozenLayers.Contains(handle);
+
     /// <summary>
     /// 把实体移到指定图层。不自动刷新可见集：批量改动后由调用方统一 RefreshVisibility()，
     /// 避免每次改一个实体就整表重扫。
@@ -126,10 +130,22 @@ internal sealed class DwgScene
         return changed;
     }
 
+    /// <summary>
+    /// 冻结/解冻。AutoCAD 里冻结与关闭的实质差别是「是否参与重生成」——
+    /// 在本项目对应为 VisibleBounds：冻结层不计入 ZOOM Extents 的范围。
+    /// </summary>
+    public bool SetLayerFrozen(ulong handle, bool frozen)
+    {
+        bool changed = frozen ? _frozenLayers.Add(handle) : _frozenLayers.Remove(handle);
+        if (changed) RefreshVisible();
+        return changed;
+    }
+
     public void ShowAllLayers()
     {
-        if (_hiddenLayers.Count == 0) return;
+        if (_hiddenLayers.Count == 0 && _frozenLayers.Count == 0) return;
         _hiddenLayers.Clear();
+        _frozenLayers.Clear();
         RefreshVisible();
     }
 
@@ -155,8 +171,38 @@ internal sealed class DwgScene
     {
         _visible.Clear();
         foreach (var e in _all)
-            if (!_hiddenLayers.Contains(e.LayerHandle))
+            if (!_hiddenLayers.Contains(e.LayerHandle) && !_frozenLayers.Contains(e.LayerHandle))
                 _visible.Add(e);
+        _visibleBounds = null;
+    }
+
+    /// <summary>
+    /// 可见实体的包围盒。AutoCAD 的 ZOOM Extents 忽略冻结层与关闭层，这里与之对齐——
+    /// 冻结层即使内容远在图幅之外，也不会把视野拉到很远。
+    /// 惰性求值 + 缓存，RefreshVisible 时失效；无可见实体时回退整体图幅，
+    /// 否则 Fit 到空集会得到退化矩形，视图直接飞掉。
+    /// </summary>
+    public Bounds2 VisibleBounds()
+    {
+        if (_visibleBounds is { } cached) return cached;
+
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var e in _visible)
+        {
+            var b = BoundsOf(e);
+            if (!b.IsFinite) continue;
+            if (b.MinX < minX) minX = b.MinX;
+            if (b.MinY < minY) minY = b.MinY;
+            if (b.MaxX > maxX) maxX = b.MaxX;
+            if (b.MaxY > maxY) maxY = b.MaxY;
+        }
+
+        var result = minX <= maxX && minY <= maxY
+            ? new Bounds2(minX, minY, maxX, maxY)
+            : Bounds;
+        _visibleBounds = result;
+        return result;
     }
 
 
