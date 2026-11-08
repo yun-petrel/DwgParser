@@ -1,0 +1,710 @@
+# AI生成
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+gates.py - tools/gates/gates.ps1 的纯 Python 等价实现。
+
+为什么需要它
+------------
+在受限环境（agent 沙箱、部分 CI）中，Windows PowerShell 5.1 无法通过 `&` 调用
+native exe：`$LASTEXITCODE` 恒为 null，`& DwgParser.Cli.exe` 甚至报
+"Cannot run a document in the middle of a pipeline"。结果是 gates.ps1 全线
+假红（表现为 BLOCKED/FAIL，而非真实回归）。
+
+bash 与 Python 的 subprocess 都能正常启动 exe。因此本脚本用同一套判据重写，
+让十二门在 PowerShell 受限时依然可跑。
+
+判据与 gates.ps1 逐门对齐：PASS / FAIL(原因) / BLOCKED(缺依赖)；任一
+FAIL/BLOCKED 则退出码 1（无 fixture 时 G2-G4 必须 BLOCKED，不得报绿）。
+
+用法
+----
+    python tools/gates/gates.py                  # 跑全部十二门
+    python tools/gates/gates.py --gate G2,G3,G4  # 只跑指定门（G1 会自动先跑）
+    python tools/gates/gates.py --clean          # 跑完清理 out/gate 产物
+    python tools/gates/gates.py --repo E:\\Project\\DwgParser
+
+注意
+----
+1. 需要自建 CLI：本脚本不隐式 restore，G1 的 `dotnet build` 会自行完成还原。
+   CLI 未构建时 G2-G4、G8-G12 报 BLOCKED（符合门语义）。
+2. 中文路径一律用 subprocess 列表参数传递（CreateProcessW，Unicode 安全）。
+   切勿改成 shell 字符串拼接，bash 直传中文路径给 exe 会静默丢编码。
+3. 产物写入 out/gate/，与 gates.ps1 一致；不触碰 out/base/manifest.json。
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+REPO = ""
+DOTNET = ""
+CLI = ""
+GATE_DIR = ""
+ENV = {}
+RESULTS = []
+
+
+# --------------------------------------------------------------------------
+# 基础设施
+# --------------------------------------------------------------------------
+def prepare_env():
+    """补齐 NuGet 计算计算机级配置目录所需的环境变量，并禁用 MSBuild 节点复用。"""
+    env = dict(os.environ)
+    expected = {
+        "ProgramFiles": r"C:\Program Files",
+        "ProgramFiles(x86)": r"C:\Program Files (x86)",
+        "CommonProgramFiles": r"C:\Program Files\Common Files",
+        "CommonProgramFiles(x86)": r"C:\Program Files (x86)\Common Files",
+    }
+    for key, val in expected.items():
+        if not env.get(key):
+            env[key] = val
+    env["MSBUILDDISABLENODEREUSE"] = "1"
+    return env
+
+
+def add(gate, status, detail):
+    RESULTS.append((gate, status, detail))
+    print("[{0}] {1}  {2}".format(status, gate, detail), flush=True)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run(args, timeout=None):
+    """执行外部命令，返回 (rc, 合并输出)。中文路径安全（list 参数）。"""
+    try:
+        proc = subprocess.run(
+            args, cwd=REPO, env=ENV, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+        )
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    except FileNotFoundError:
+        return -1, "命令不存在: " + str(args[0])
+    except subprocess.TimeoutExpired:
+        return -2, "超时: " + " ".join(str(a) for a in args)
+
+
+def load_json(path):
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def manifest():
+    path = os.path.join(REPO, "out", "base", "manifest.json")
+    if not os.path.exists(path):
+        return None
+    data = load_json(path)
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+def fixtures():
+    data = manifest()
+    if data is None:
+        return None
+    items = data.get("fixtures")
+    return items if isinstance(items, list) else None
+
+
+def src_of(fx):
+    src = fx.get("source") or ""
+    return src if os.path.isabs(src) else os.path.join(REPO, src)
+
+
+def base_of(fx, key):
+    """manifest 里的相对路径（json/svg/pngL）解析为绝对路径。"""
+    val = fx.get(key) or ""
+    return val if os.path.isabs(val) else os.path.join(REPO, val)
+
+
+def cli_ready():
+    return os.path.exists(CLI)
+
+
+# --------------------------------------------------------------------------
+# G1: 构建（0 警告 0 错误）
+# --------------------------------------------------------------------------
+def gate_g1():
+    rc, out = run([DOTNET, "build", "DwgParser.sln", "-warnaserror",
+                   "--no-incremental", "-nodeReuse:false"], timeout=1800)
+    warns = len(re.findall(r": warning ", out))
+    errors = len(re.findall(r": error ", out))
+    if rc != 0 or errors > 0 or warns > 0:
+        add("G1", "FAIL", "build rc={0} errors={1} warnings={2}".format(rc, errors, warns))
+        return False
+    add("G1", "PASS", "dotnet build -warnaserror --no-incremental（0 警告 0 错误）")
+    return True
+
+
+# --------------------------------------------------------------------------
+# G2: JSON 结构快照 = 基线
+# --------------------------------------------------------------------------
+def gate_g2():
+    fx = fixtures()
+    if fx is None:
+        add("G2", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G2", "BLOCKED", "CLI 未构建")
+        return
+    bad = []
+    for f in fx:
+        stem, src = f.get("stem"), src_of(f)
+        if not os.path.exists(src):
+            bad.append(stem + ":fixture缺失(BLOCKED)")
+            continue
+        out_json = os.path.join(GATE_DIR, stem + ".json")
+        rc, _ = run([CLI, src, "--json", out_json], timeout=600)
+        if rc != 0:
+            bad.append("{0}:run rc={1}".format(stem, rc))
+            continue
+        base = base_of(f, "json")
+        if (not os.path.exists(base)) or sha256(out_json) != sha256(base):
+            bad.append(stem + ":json≠基线")
+    if bad:
+        add("G2", "FAIL", "; ".join(bad))
+    else:
+        add("G2", "PASS", "JSON 结构快照=基线（{0} fixture）".format(len(fx)))
+
+
+# --------------------------------------------------------------------------
+# G3: SVG 渲染快照 = 基线
+# --------------------------------------------------------------------------
+def gate_g3():
+    fx = fixtures()
+    if fx is None:
+        add("G3", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G3", "BLOCKED", "CLI 未构建")
+        return
+    bad = []
+    for f in fx:
+        stem, src = f.get("stem"), src_of(f)
+        if not os.path.exists(src):
+            bad.append(stem + ":fixture缺失(BLOCKED)")
+            continue
+        out_svg = os.path.join(GATE_DIR, stem + ".svg")
+        rc, _ = run([CLI, src, "--svg", out_svg], timeout=600)
+        if rc != 0:
+            bad.append("{0}:run rc={1}".format(stem, rc))
+            continue
+        base = base_of(f, "svg")
+        if (not os.path.exists(base)) or sha256(out_svg) != sha256(base):
+            bad.append(stem + ":svg≠基线")
+    if bad:
+        add("G3", "FAIL", "; ".join(bad))
+    else:
+        add("G3", "PASS", "SVG 渲染快照=基线（{0} fixture）".format(len(fx)))
+
+
+# --------------------------------------------------------------------------
+# G4: 同版本 convert 逐字节 = 源
+# --------------------------------------------------------------------------
+def gate_g4():
+    fx = fixtures()
+    if fx is None:
+        add("G4", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G4", "BLOCKED", "CLI 未构建")
+        return
+    bad = []
+    for f in fx:
+        stem, src = f.get("stem"), src_of(f)
+        if not os.path.exists(src):
+            bad.append(stem + ":fixture缺失(BLOCKED)")
+            continue
+        out_dwg = os.path.join(GATE_DIR, stem + ".conv.dwg")
+        rc, _ = run([CLI, src, "--convert", str(f.get("sourceVersion")),
+                     "--output", out_dwg], timeout=600)
+        if rc != 0:
+            bad.append("{0}:run rc={1}".format(stem, rc))
+            continue
+        if sha256(out_dwg) != sha256(src):
+            bad.append(stem + ":convert≠源")
+    if bad:
+        add("G4", "FAIL", "; ".join(bad))
+    else:
+        add("G4", "PASS", "同版本 convert 逐字节=源（{0} fixture）".format(len(fx)))
+
+
+# --------------------------------------------------------------------------
+# G5: 全仓 *.cs <= 800 行（仅四个产品项目，与 gates.ps1 一致）
+# --------------------------------------------------------------------------
+def gate_g5():
+    roots = ["DwgParser.Core", "DwgParser.Rendering",
+             "DwgParser.Cli", "DwgParser.WinForms"]
+    bad = []
+    for root in roots:
+        base = os.path.join(REPO, root)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(base):
+            for name in filenames:
+                if not name.lower().endswith(".cs"):
+                    continue
+                path = os.path.join(dirpath, name)
+                try:
+                    with open(path, encoding="utf-8-sig", errors="replace") as fh:
+                        lines = sum(1 for _ in fh)
+                except OSError:
+                    continue
+                if lines > 800:
+                    bad.append("{0}={1}行".format(name, lines))
+    if bad:
+        add("G5", "FAIL", "; ".join(bad))
+    else:
+        add("G5", "PASS", "全仓 *.cs ≤ 800 行")
+
+
+# --------------------------------------------------------------------------
+# G6: 依赖方向单向（Rendering -> Core）
+# --------------------------------------------------------------------------
+def gate_g6():
+    bad = []
+    core_dir = os.path.join(REPO, "DwgParser.Core")
+    hits = []
+    for dirpath, _dirnames, filenames in os.walk(core_dir):
+        for name in filenames:
+            if not name.lower().endswith(".cs"):
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                text = open(path, encoding="utf-8-sig", errors="replace").read()
+            except OSError:
+                continue
+            if re.search(r"using\s+DwgParser\.Rendering", text):
+                hits.append(path)
+    if hits:
+        bad.append("Core 引用 Rendering: " + "; ".join(hits[:3]))
+
+    proj = os.path.join(core_dir, "DwgParser.Core.csproj")
+    if os.path.exists(proj):
+        text = open(proj, encoding="utf-8-sig", errors="replace").read()
+        if re.search(r'ProjectReference\s+Include="[^"]*Rendering', text):
+            bad.append("Core.csproj 引用 Rendering")
+
+    device_files = [
+        "DwgParser.Rendering/PngDrawDevice.cs",
+        "DwgParser.Core/Render/Draw/SvgDrawDevice.cs",
+        "DwgParser.Core/Render/Draw/RecordingDrawDevice.cs",
+    ]
+    for rel in device_files:
+        path = os.path.join(REPO, rel.replace("/", os.sep))
+        if os.path.exists(path):
+            text = open(path, encoding="utf-8-sig", errors="replace").read()
+            if "FrameRenderer" in text:
+                bad.append(rel + " 反向引用 FrameRenderer")
+
+    if bad:
+        add("G6", "FAIL", "; ".join(bad))
+    else:
+        add("G6", "PASS", "依赖方向单向（Rendering→Core）")
+
+
+# --------------------------------------------------------------------------
+# G7: tests 全量不变量
+# --------------------------------------------------------------------------
+def gate_g7():
+    rc, out = run([DOTNET, "run", "--project", "tests/DwgParser.Tests",
+                   "-c", "Debug", "--no-build"], timeout=1800)
+    tail = [ln for ln in out.strip().splitlines() if ln.strip()][-1:] or [""]
+    if rc != 0:
+        add("G7", "FAIL", "tests rc={0} {1}".format(rc, tail[0]))
+        return
+    add("G7", "PASS", "tests 全量不变量 rc=0（{0}）".format(tail[0]))
+
+
+# --------------------------------------------------------------------------
+# G8: 跨版本转换 x 自消费棘轮
+# --------------------------------------------------------------------------
+VERSIONS = ["AC1015", "AC1018", "AC1021", "AC1024", "AC1027", "AC1032"]
+
+
+def gate_g8():
+    data = manifest()
+    if data is None:
+        add("G8", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G8", "BLOCKED", "CLI 未构建")
+        return
+    fx = data.get("fixtures") or []
+    known = set(data.get("g8KnownBad") or [])
+    new_bad, known_bad, recovered = [], [], []
+
+    for f in fx:
+        stem, src = f.get("stem"), src_of(f)
+        if not os.path.exists(src):
+            continue
+        src_json = load_json(base_of(f, "json"))
+        for ver in VERSIONS:
+            combo = "{0}:{1}".format(stem, ver)
+            out_dwg = os.path.join(GATE_DIR, "{0}.g8.{1}.dwg".format(stem, ver))
+            reread = os.path.join(GATE_DIR, "{0}.g8.{1}.json".format(stem, ver))
+            bad = None
+            rc, _ = run([CLI, src, "--convert", ver, "--output", out_dwg], timeout=600)
+            if rc != 0:
+                bad = "convert rc={0}".format(rc)
+            else:
+                rc, _ = run([CLI, out_dwg, "--json", reread], timeout=600)
+                if rc != 0:
+                    bad = "reread rc={0}".format(rc)
+                else:
+                    rj = load_json(reread)
+                    if rj and src_json:
+                        for key in ("ltscale", "celtscale"):
+                            sv, rv = src_json.get(key), rj.get(key)
+                            if sv is not None and rv is not None and sv != rv:
+                                bad = "{0} 退化 {1}->{2}".format(key, sv, rv)
+            if bad:
+                (known_bad if combo in known else new_bad).append(
+                    "{0}({1} {2})".format(combo, bad, "已知坏" if combo in known else "新坏"))
+            elif combo in known:
+                recovered.append(combo)
+
+    if recovered:
+        add("G8", "FAIL", "组合已修复但仍在 g8KnownBad 名单（请摘除）: " + "; ".join(recovered))
+    elif new_bad:
+        add("G8", "FAIL", "新坏组合: " + "; ".join(new_bad))
+    else:
+        add("G8", "PASS", "跨版本矩阵 {0}x{1}（已知坏挂名单 {2} 项）".format(
+            len(fx), len(VERSIONS), len(known_bad)))
+
+
+# --------------------------------------------------------------------------
+# G9: 编辑回路（setText / 三算子 / 负例 rc=2 / --edit-attr）
+# --------------------------------------------------------------------------
+def _wjson(path, obj):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(obj, fh, ensure_ascii=False)
+
+
+def gate_g9():
+    fx = fixtures()
+    if fx is None:
+        add("G9", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G9", "BLOCKED", "CLI 未构建")
+        return
+    by = {f.get("stem"): f for f in fx}
+    fail = []
+
+    # 腿 1: mgf2_1015 setText + 腿 3 负例 + 腿 4 --edit-attr
+    f1 = by.get("mgf2_1015")
+    if f1 and os.path.exists(src_of(f1)):
+        src1 = src_of(f1)
+        insp_path = os.path.join(GATE_DIR, "g9inspect.json")
+        rc, _ = run([CLI, src1, "--inspect", insp_path, "--limit", "40"], timeout=600)
+        insp = load_json(insp_path) if rc == 0 else None
+        if insp is None:
+            fail.append("mgf2 --inspect rc={0}".format(rc))
+        else:
+            cands = insp.get("candidates") or []
+            cand = next((c for c in cands if "setText" in (c.get("ops") or [])), None)
+            if not cand:
+                fail.append("mgf2 无 setText 候选")
+            else:
+                ops1 = os.path.join(GATE_DIR, "g9ops1.json")
+                _wjson(ops1, {"ops": [{"op": "setText", "handle": cand.get("handle"),
+                                       "value": "G9 编辑门测试文本"}]})
+                out1 = os.path.join(GATE_DIR, "g9out-mgf2.dwg")
+                rep1 = os.path.join(GATE_DIR, "g9rep-mgf2.json")
+                rc, _ = run([CLI, src1, "--ops", ops1, "--output", out1,
+                             "--report", rep1], timeout=600)
+                if rc != 0:
+                    fail.append("mgf2 setText rc={0}".format(rc))
+                else:
+                    re1 = os.path.join(GATE_DIR, "g9re-mgf2.json")
+                    rc2, _ = run([CLI, out1, "--json", re1], timeout=600)
+                    data = load_json(re1) if rc2 == 0 else None
+                    if data is None:
+                        fail.append("mgf2 回读 rc={0}".format(rc2))
+                    else:
+                        hit = next((e for e in (data.get("entities") or [])
+                                    if e.get("handle") == cand.get("handle")), None)
+                        if not hit or hit.get("text") != "G9 编辑门测试文本":
+                            fail.append("mgf2 回读未见新值")
+
+                # 腿 3: 负例（缺 --output 应 rc=2）
+                rc_neg, _ = run([CLI, src1, "--ops", ops1,
+                                 "--report", os.path.join(GATE_DIR, "g9r2.json")], timeout=600)
+                if rc_neg != 2:
+                    fail.append("负例（缺 output）rc={0} 应为 2".format(rc_neg))
+
+            # 腿 4: --edit-attr 旧模式（原门仅在存在 setAttrib 候选时执行）
+            ea = next((c for c in cands if "setAttrib" in (c.get("ops") or [])), None)
+            if ea:
+                eout = os.path.join(GATE_DIR, "g9ea.dwg")
+                rc, _ = run([CLI, src1, "--edit-attr",
+                             "{0}=G9ATTR".format(ea.get("handle")),
+                             "--convert", "AC1015", "--output", eout], timeout=600)
+                if rc != 0:
+                    fail.append("edit-attr rc={0}".format(rc))
+                else:
+                    ej = os.path.join(GATE_DIR, "g9ea.json")
+                    rc2, _ = run([CLI, eout, "--json", ej], timeout=600)
+                    data = load_json(ej) if rc2 == 0 else None
+                    if data is None:
+                        fail.append("edit-attr 回读 rc={0}".format(rc2))
+                    else:
+                        hit = next((e for e in (data.get("entities") or [])
+                                    if e.get("handle") == ea.get("handle")), None)
+                        if not hit or hit.get("text") != "G9ATTR":
+                            fail.append("edit-attr 回读未见新值")
+
+    # 腿 2: kindee 三算子
+    f2 = by.get("kindee测试260508")
+    if f2 and os.path.exists(src_of(f2)):
+        src2 = src_of(f2)
+        insp2_path = os.path.join(GATE_DIR, "g9inspect2.json")
+        rc, _ = run([CLI, src2, "--inspect", insp2_path], timeout=600)
+        insp2 = load_json(insp2_path) if rc == 0 else None
+        if insp2 is None:
+            fail.append("kindee --inspect rc={0}".format(rc))
+        else:
+            cands2 = insp2.get("candidates") or []
+            sa = next((c for c in cands2 if "setAttrib" in (c.get("ops") or [])), None)
+            dl = next((c for c in cands2 if (c.get("ops") or []) == ["delete"]), None)
+            if not sa or not dl:
+                fail.append("kindee 缺 setAttrib/delete 候选")
+            else:
+                ops2 = os.path.join(GATE_DIR, "g9ops2.json")
+                _wjson(ops2, {"ops": [
+                    {"op": "setAttrib", "handle": sa.get("handle"), "text": "G9A", "tag": "G9TAG"},
+                    {"op": "addMText", "x": 10.5, "y": 20.25, "value": "G9 新增注释", "height": 3.5},
+                    {"op": "delete", "handle": dl.get("handle")},
+                ]})
+                out2 = os.path.join(GATE_DIR, "g9out-kindee.dwg")
+                rep2 = os.path.join(GATE_DIR, "g9rep-kindee.json")
+                rc, _ = run([CLI, src2, "--ops", ops2, "--output", out2,
+                             "--report", rep2], timeout=600)
+                if rc != 0:
+                    fail.append("kindee 三算子 rc={0}".format(rc))
+                else:
+                    rep = load_json(rep2)
+                    if not rep or rep.get("written") is not True:
+                        fail.append("kindee written=false")
+                    bad = [o for o in (rep or {}).get("outcomes", [])
+                           if o.get("status") != "Applied"]
+                    if bad:
+                        fail.append("kindee 未全 Applied: " + ";".join(
+                            "{0}:{1}".format(o.get("op"), o.get("reason")) for o in bad))
+                    re2 = os.path.join(GATE_DIR, "g9re-kindee.json")
+                    rc2, _ = run([CLI, out2, "--json", re2], timeout=600)
+                    data = load_json(re2) if rc2 == 0 else None
+                    if data is None:
+                        fail.append("kindee 回读 rc={0}".format(rc2))
+                    else:
+                        ents = data.get("entities") or []
+                        ah = next((e for e in ents if e.get("handle") == sa.get("handle")), None)
+                        if not ah or ah.get("tag") != "G9TAG":
+                            fail.append("kindee setAttrib 回读未见新 tag")
+                        if not any(e.get("text") == "G9 新增注释" for e in ents):
+                            fail.append("kindee addMText 回读未见新增")
+                        if any(e.get("handle") == dl.get("handle") for e in ents):
+                            fail.append("kindee delete 回读仍存在")
+
+    if fail:
+        add("G9", "FAIL", "; ".join(fail))
+    else:
+        add("G9", "PASS", "编辑回路（setText/三算子/负例 rc=2/edit-attr）")
+
+
+# --------------------------------------------------------------------------
+# G10: 只读诊断模式冒烟
+# --------------------------------------------------------------------------
+def gate_g10():
+    fx = fixtures()
+    if fx is None:
+        add("G10", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G10", "BLOCKED", "CLI 未构建")
+        return
+    fail = []
+    for f in fx:
+        src = src_of(f)
+        if not os.path.exists(src):
+            continue
+        for mode in ("--strings", "--classes", "--eedaudit", "--fieldize"):
+            rc, _ = run([CLI, src, mode], timeout=600)
+            if rc != 0:
+                fail.append("{0}{1} rc={2}".format(f.get("stem"), mode, rc))
+    acis = next((f for f in fx if f.get("sourceVersion") == "AC1027"
+                 and os.path.exists(src_of(f))), None)
+    if acis:
+        src = src_of(acis)
+        for extra in (["--acis", os.path.join(GATE_DIR, "g10.sab")],
+                      ["--preview", os.path.join(GATE_DIR, "g10.bmp")]):
+            rc, _ = run([CLI, src] + extra, timeout=600)
+            if rc != 0:
+                fail.append("{0}{1} rc={2}".format(acis.get("stem"), extra[0], rc))
+    if fail:
+        add("G10", "FAIL", "; ".join(fail))
+    else:
+        add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize + acis/preview）全 rc=0")
+
+
+# --------------------------------------------------------------------------
+# G11: PNG-L 分层渲染（哈希严格比对，漂移则像素差分容差 2000）
+# --------------------------------------------------------------------------
+def gate_g11():
+    fx = fixtures()
+    if fx is None:
+        add("G11", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    if not cli_ready():
+        add("G11", "BLOCKED", "CLI 未构建")
+        return
+    pngdiff = os.path.join(REPO, "tools", "gates", "pngdiff.py")
+    fail, tol, exact = [], [], 0
+    for f in fx:
+        stem, src = f.get("stem"), src_of(f)
+        if not os.path.exists(src):
+            continue
+        baseline = base_of(f, "pngL")
+        if not os.path.exists(baseline):
+            fail.append(stem + ":基线 pngL 文件缺失")
+            continue
+        out_png = os.path.join(GATE_DIR, stem + ".g11.pngL")
+        rc, _ = run([CLI, src, "--pngL", out_png], timeout=600)
+        if rc != 0:
+            fail.append("{0}:pngL rc={1}".format(stem, rc))
+            continue
+        if sha256(out_png) == (f.get("pngLSha256") or "").lower():
+            exact += 1
+            continue
+        rc2, diff_out = run([sys.executable, pngdiff, out_png, baseline, "2000"], timeout=600)
+        line = (diff_out.strip().splitlines() or [""])[0]
+        if rc2 == 0:
+            tol.append("{0}({1})".format(stem, line))
+        elif rc2 == 2:
+            fail.append("{0}:{1}".format(stem, line))
+        else:
+            fail.append("{0}:超容差 {1}".format(stem, line))
+    if fail:
+        add("G11", "FAIL", "; ".join(fail))
+    elif tol:
+        add("G11", "PASS", "分层渲染像素差分（哈希漂移 {0} 项落容差内: {1}）".format(
+            len(tol), "; ".join(tol)))
+    else:
+        add("G11", "PASS", "分层渲染 PNG-L 全 fixture 哈希=基线（{0} 项）".format(exact))
+
+
+# --------------------------------------------------------------------------
+# G12: 拾取端到端（pick 子模式）
+# --------------------------------------------------------------------------
+def gate_g12():
+    fx = fixtures()
+    if fx is None:
+        add("G12", "BLOCKED", "out/base/manifest.json 缺失")
+        return
+    f = next((x for x in fx if x.get("stem") == "测试" and os.path.exists(src_of(x))), None)
+    if f is None:
+        add("G12", "BLOCKED", "测试 fixture 缺失")
+        return
+    rc, out = run([DOTNET, "run", "--project", "tests/DwgParser.Tests",
+                   "-c", "Debug", "--no-build", "--", "pick", src_of(f)], timeout=1800)
+    if rc != 0:
+        add("G12", "FAIL", "pick rc={0}".format(rc))
+        return
+    lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+    verdict = lines[-1] if lines else ""
+    if "PASS" not in verdict:
+        add("G12", "FAIL", "pick 无 PASS 结论: " + verdict)
+        return
+    add("G12", "PASS", "拾取端到端 " + verdict)
+
+
+GATES = {
+    "G1": gate_g1, "G2": gate_g2, "G3": gate_g3, "G4": gate_g4,
+    "G5": gate_g5, "G6": gate_g6, "G7": gate_g7, "G8": gate_g8,
+    "G9": gate_g9, "G10": gate_g10, "G11": gate_g11, "G12": gate_g12,
+}
+
+
+def main(argv=None):
+    global REPO, DOTNET, CLI, GATE_DIR, ENV
+
+    parser = argparse.ArgumentParser(
+        description="gates.ps1 的纯 Python 等价实现（PowerShell 受限环境用）")
+    parser.add_argument("--gate", default="all",
+                        help="all 或逗号分隔的门名，如 G2,G3,G4")
+    parser.add_argument("--repo", default="",
+                        help="仓库根目录，默认取本脚本上两级")
+    parser.add_argument("--clean", action="store_true",
+                        help="跑完清理 out/gate 产物")
+    args = parser.parse_args(argv)
+
+    REPO = os.path.abspath(args.repo) if args.repo else os.path.abspath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    ENV = prepare_env()
+    DOTNET = shutil.which("dotnet") or os.path.join(
+        ENV.get("ProgramFiles", r"C:\Program Files"), "dotnet", "dotnet.exe")
+    CLI = os.path.join(REPO, "DwgParser.Cli", "bin", "Debug",
+                       "net8.0-windows", "DwgParser.Cli.exe")
+    GATE_DIR = os.path.join(REPO, "out", "gate")
+    os.makedirs(GATE_DIR, exist_ok=True)
+
+    if args.gate.strip().lower() == "all":
+        selected = list(GATES)
+    else:
+        selected = [g.strip().upper() for g in args.gate.split(",") if g.strip()]
+        unknown = [g for g in selected if g not in GATES]
+        if unknown:
+            print("未知门: " + ", ".join(unknown))
+            return 2
+        # G1 是构建前置；未显式列出时，只要选了依赖 CLI 的门就先构建
+        if "G1" not in selected and any(g not in ("G1", "G5", "G6") for g in selected):
+            selected = ["G1"] + selected
+
+    print("repo   : " + REPO)
+    print("dotnet : " + DOTNET)
+    print("cli    : " + CLI + ("" if os.path.exists(CLI) else "  (未构建)"))
+    print("gates  : " + ",".join(selected))
+    print("-" * 72, flush=True)
+
+    t0 = time.time()
+    for name in selected:
+        GATES[name]()
+
+    print("-" * 72)
+    passed = sum(1 for _g, s, _d in RESULTS if s == "PASS")
+    total = len(RESULTS)
+    print("{0}/{1} PASS，耗时 {2:.1f}s".format(passed, total, time.time() - t0))
+    hard = [(g, s, d) for g, s, d in RESULTS if s in ("FAIL", "BLOCKED")]
+    for g, s, d in hard:
+        print("  {0} {1}: {2}".format(s, g, d))
+
+    if args.clean:
+        try:
+            shutil.rmtree(GATE_DIR, ignore_errors=True)
+            print("已清理 out/gate")
+        except OSError:
+            pass
+
+    return 0 if not hard else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
