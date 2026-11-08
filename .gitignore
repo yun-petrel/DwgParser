@@ -364,3 +364,6 @@ FodyWeavers.xsd
 # 重构基线与产物（docs/entity-refactor-plan.md W0）
 out/
 .workbuddy/
+
+# Agent 运行期审计记录（本地自动生成，不入库）
+.agent_history/
