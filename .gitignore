@@ -367,3 +367,5 @@ out/
 
 # Agent 运行期审计记录（本地自动生成，不入库）
 .agent_history/
+# Agent 运行期治理报告（本地自动生成，不入库）
+.office-claw/
