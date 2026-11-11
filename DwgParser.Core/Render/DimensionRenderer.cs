@@ -1,3 +1,4 @@
+// AI生成
 ﻿using DwgParser.Core.Objects;
 
 namespace DwgParser.Core.Render;
@@ -207,6 +208,11 @@ public static class DimensionRenderer
             double phi = Math.Atan2(d.Y, d.X);
             double delta = Math.Acos(ratio);
             dir = PickMeasurementDir(def, x1, x2, phi + delta, phi - delta);
+            // Linear（区别于 Aligned）的标注线必须与坐标轴平行。两个候选方向恒过标注线
+            // 定义点，距离判据常常并列（并列时先到者胜），可能选中斜向候选；只要轴向
+            // 候选的投影长度与测量值一致，它就是 AutoCAD 语义下的正解，优先采用。
+            if (useRotation && e.Handle == 0 && e.DimBlockHandle == 0
+                && AxisAlignedDir(def, x1, x2, m) is { } axis) dir = axis;
         }
         Vec2 perp = new Vec2(-dir.Y, dir.X);
 
@@ -286,6 +292,23 @@ public static class DimensionRenderer
         return bestDir;
     }
 
+
+    /// <summary>
+    /// Linear 标注的轴向正解：标注线定义点偏离两点中点的哪一轴更远，就说明标注线垂直于该轴。
+    /// 只有轴向投影长度与测量值吻合时才返回（否则说明这份数据不是标准 Linear 语义，交给原候选路径）。
+    /// </summary>
+    private static Vec2? AxisAlignedDir(Vec2 def, Vec2 x1, Vec2 x2, double measurement)
+    {
+        double midX = (x1.X + x2.X) / 2, midY = (x1.Y + x2.Y) / 2;
+        bool horizontal = Math.Abs(def.Y - midY) >= Math.Abs(def.X - midX);
+        if (horizontal && Math.Abs(x2.X - x1.X) < 1e-9) horizontal = false;
+        if (!horizontal && Math.Abs(x2.Y - x1.Y) < 1e-9) horizontal = true;
+
+        var dir = horizontal ? new Vec2(1, 0) : new Vec2(0, 1);
+        double proj = Math.Abs((x2.X - x1.X) * dir.X + (x2.Y - x1.Y) * dir.Y);
+        double tol = Math.Max(1e-9, measurement * 1e-6);
+        return Math.Abs(proj - measurement) <= tol ? dir : null;
+    }
 
     private static DimShape? PlanRadial(DwgEntity e, DwgObjectReader.DimStyleInfo? style)
     {

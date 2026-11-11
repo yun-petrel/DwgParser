@@ -2,10 +2,11 @@
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using DwgParser.Core.Objects;
+using DwgParser.Core.Render;
 
 namespace DwgParser.WinForms;
 
-internal enum DrawKind { Line, Circle, Arc, Rect, Pline }
+internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear }
 
 /// <summary>
 /// 三点弧的几何解算。绘图与拖动预览共用同一套解算，避免"预览画出来的弧"与"落点建出来的弧"不一致。
@@ -100,7 +101,7 @@ internal sealed partial class DwgCanvas
     private int DrawPointsNeeded => _drawKind switch
     {
         DrawKind.Line or DrawKind.Circle or DrawKind.Rect => 2,
-        DrawKind.Arc => 3,
+        DrawKind.Arc or DrawKind.DimLinear => 3,
         _ => 0 // PLINE 点数不设上限，靠 Enter / Esc / 右键收尾
     };
 
@@ -252,6 +253,23 @@ internal sealed partial class DwgCanvas
                 }
                 g.DrawLine(pen, ScreenOf(_drawPoints[^1]), cs);
                 DrawLabel(g, cs.X + 10, cs.Y - 24, LengthLabel(Distance(_drawPoints[^1], cur)));
+                break;
+            }
+
+            case DrawKind.DimLinear:
+            {
+                if (_drawPoints.Count == 1)
+                {
+                    g.DrawLine(pen, ScreenOf(_drawPoints[0]), cs); // 第一条延伸线方向感
+                    break;
+                }
+                if (_drawPoints.Count != 2) break;
+                // 预览直接走真实构建 + 真实渲染：所见即所得，避免预览与落点建出来的标注不一致
+                if (!DimensionLinearBuilder.TryBuild(_drawPoints[0], _drawPoints[1], cur,
+                        out var dim, out _, out _) || dim is null) break;
+                if (DimensionRenderer.Plan(dim) is not { } dimShape) break;
+                foreach (var (a, b) in dimShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
+                DrawLabel(g, cs.X + 10, cs.Y - 24, dimShape.Text);
                 break;
             }
 

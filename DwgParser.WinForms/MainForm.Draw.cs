@@ -1,5 +1,6 @@
 // AI生成
 using DwgParser.Core.Objects;
+using DwgParser.Core.Render;
 
 namespace DwgParser.WinForms;
 
@@ -58,6 +59,7 @@ internal sealed partial class MainForm
             DrawKind.Circle => "CIRCLE：指定圆心（Esc 取消）",
             DrawKind.Rect => "RECTANG：指定第一个角点（Esc 取消）",
             DrawKind.Pline => "PLINE：指定起点（Enter / Esc / 右键结束）",
+            DrawKind.DimLinear => "DIMLINEAR：指定第一条延伸线原点（Esc 取消）",
             _ => "ARC：指定起点（三点弧：起点 → 弧上一点 → 终点）"
         };
     }
@@ -70,7 +72,9 @@ internal sealed partial class MainForm
         var entity = BuildDrawnEntity(kind, points);
         if (entity is null)
         {
-            _statusCursor.Text = $"{KindName(kind)}：取点无效（零长度、零半径或三点共线），已忽略";
+            _statusCursor.Text = kind == DrawKind.DimLinear
+                ? $"{KindName(kind)}：两点重合或标注方向没有间距，未创建"
+                : $"{KindName(kind)}：取点无效（零长度、零半径或三点共线），已忽略";
             return;
         }
 
@@ -102,6 +106,7 @@ internal sealed partial class MainForm
         DrawKind.Circle => "CIRCLE",
         DrawKind.Rect => "RECTANG",
         DrawKind.Pline => "PLINE",
+        DrawKind.DimLinear => "DIMLINEAR",
         _ => "ARC"
     };
 
@@ -160,6 +165,16 @@ internal sealed partial class MainForm
                 e.Kind = DwgEntityType.LwPolyline;
                 foreach (var p in points) e.Points.Add(p);
                 return e;
+            }
+
+            case DrawKind.DimLinear:
+            {
+                if (points.Count < 3) return null;
+                if (!DimensionLinearBuilder.TryBuild(points[0], points[1], points[2],
+                        out var dim, out _, out _) || dim is null) return null;
+                dim.ColorIndex = e.ColorIndex;      // 跟随层色，与其它绘图命令一致
+                dim.LayerHandle = e.LayerHandle;
+                return dim;
             }
 
             default:

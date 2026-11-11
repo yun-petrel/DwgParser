@@ -611,6 +611,11 @@ def gate_g10():
                      "--writeback-probe"):
             tasks.append((stem, src, [mode]))
 
+    zero = next((f for f in fx if os.path.exists(src_of(f))), None)
+    if zero is not None:
+        # 标注自证不依赖具体图纸内容（构建器 + 渲染器纯几何往返），跑一次即可
+        tasks.append((zero.get("stem"), src_of(zero), ["--dimlinear-check"]))
+
     acis = next((f for f in fx if f.get("sourceVersion") == "AC1027"
                  and os.path.exists(src_of(f))), None)
     if acis:
@@ -631,7 +636,7 @@ def gate_g10():
         add("G10", "FAIL", "; ".join(fail))
     else:
         add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize/writeback-probe"
-                           " + acis/preview）"
+                           "/dimlinear-check + acis/preview）"
                            "全 rc=0（{0} 次调用，并行 {1} 路）".format(len(tasks), workers))
 
 
