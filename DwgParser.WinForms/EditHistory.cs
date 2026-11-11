@@ -235,6 +235,45 @@ internal sealed class CopyEditUnit : EditUnit
 }
 
 /// <summary>
+/// 夹点拖动单元（GRIP）。记录每个被拖夹点的旧/新世界坐标，撤销写回旧点、重做写回新点。
+/// 用坐标快照而不是「反算位移」：同一单元里可以混着不同语义的夹点——线端点是拉伸一端、
+/// 圆/弧是移圆心、多段线是挪单个顶点，位移在这些场景里含义各不相同。
+/// 写回语义统一由 EntityGrip.TryDrag 决定，保证撤销/重做与拖动走同一条路径。
+/// </summary>
+internal sealed class GripEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly List<int> _grips = new();
+    private readonly List<Vec2> _oldPoints = new();
+    private readonly List<Vec2> _newPoints = new();
+
+    public override string Label => $"夹点拉伸 {_entities.Count} 处";
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public void Record(DwgEntity entity, int gripIndex, Vec2 oldPoint, Vec2 newPoint)
+    {
+        _entities.Add(entity);
+        _grips.Add(gripIndex);
+        _oldPoints.Add(oldPoint);
+        _newPoints.Add(newPoint);
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        for (int i = 0; i < _entities.Count; i++)
+        {
+            var e = _entities[i];
+            EntityGrip.TryDrag(e, _grips[i], undo ? _oldPoints[i] : _newPoints[i]);
+            scene.InvalidateBounds(e);
+        }
+
+        // 实体个数没变，但几何变了：可见包围盒与 Fit 都要按新位置算
+        scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
 /// 撤销/重做双栈。新编辑一律清空重做链（与 AutoCAD 行为一致：撤销后再改一次，
 /// 原来的重做分支就作废）。
 /// </summary>

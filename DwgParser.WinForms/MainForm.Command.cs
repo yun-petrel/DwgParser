@@ -21,10 +21,10 @@ internal sealed partial class MainForm
     private const int MaxCommandHistory = 50;
 
     private const string CommandHelpText =
-        "命令: Z/ZE 适应窗口 · ZS 缩放到选中 · U 撤销 · REDO 重做 · ERASE 删除 · ALL 全选 · AREA 面积 · "
+        "命令: Z/ZE 适应窗口 · ZS 缩放到选中 · U 撤销 · REDO 重做 · ERASE 删除 · MOVE 移动 · COPY 复制 · ALL 全选 · AREA 面积 · "
         + "LAYISO 隔离 · LAYOFF 关闭 · LAYON 打开 · LAYFRZ 冻结 · LAYTHW 解冻 · "
         + "LAYLCK 锁定 · LAYULK 解锁 · FADE n 淡显 · OSNAP 捕捉 · DARK 深底 · "
-        + "CROSSHAIR 十字 · HISTORY 历史 · ? 帮助";
+        + "CROSSHAIR 十字 · GRIPS 夹点 · HISTORY 历史 · ? 帮助";
 
     private void BuildCommandBar()
     {
@@ -269,6 +269,10 @@ internal sealed partial class MainForm
             case "CROSSHAIR":
                 _btnCrosshair.Checked = !_btnCrosshair.Checked;
                 Echo(_btnCrosshair.Checked ? "CROSSHAIR：十字光标已开" : "CROSSHAIR：十字光标已关");
+                break;
+
+            case "GRIPS":
+                ToggleGrips();
                 break;
 
             case "HISTORY":

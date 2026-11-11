@@ -84,6 +84,8 @@ internal sealed partial class MainForm : Form
         _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
         _canvas.MoveRequested += CompleteTransform;
         _canvas.MoveCancelled += CancelTransform;
+        _canvas.GripRequested += OnGripCommitted;
+        _canvas.GripCancelled += OnGripCancelled;
         _canvas.CursorMoved += OnCursorMoved;
         _canvas.ViewChanged += (_, _) => _statusView.Text = _canvas.View.Describe();
 
@@ -97,7 +99,6 @@ internal sealed partial class MainForm : Form
                     picked.Add(all[i]);
             _canvas.SelectEntities(picked, false);
         };
-
 
         _propGrid.CellBeginEdit += PropGrid_CellBeginEdit;
         _propGrid.CellEndEdit += PropGrid_CellEndEdit;

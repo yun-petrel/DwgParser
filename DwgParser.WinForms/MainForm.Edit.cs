@@ -365,6 +365,43 @@ internal sealed partial class MainForm
         _statusCursor.Text = $"{cmd}：已取消";
     }
 
+    /// <summary>
+    /// 夹点拖动提交（AutoCAD GRIP）。几何在拖动过程中已由画布实时写回，
+    /// 这里只把「旧点 → 新点」入栈并刷新受影响的视图，因此 unit 不必再 Apply 一次。
+    /// </summary>
+    private void OnGripCommitted(DwgEntity entity, int gripIndex, Vec2 oldPoint, Vec2 newPoint)
+    {
+        if (_scene == null) return;
+
+        var unit = new GripEditUnit();
+        unit.Record(entity, gripIndex, oldPoint, newPoint);
+        _editHistory.Push(unit);
+
+        UpdateListRow(entity);
+        _canvas.InvalidateRender();
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        string delta = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "ΔX = {0:0.###}, ΔY = {1:0.###}", newPoint.X - oldPoint.X, newPoint.Y - oldPoint.Y);
+        _statusCursor.Text = $"GRIP：已拉伸 1 处夹点（{delta}）（Ctrl+Z 可撤销）";
+    }
+
+    /// <summary>Esc 取消夹点拖动：画布已把几何还原到起点，这里只回显。</summary>
+    private void OnGripCancelled()
+    {
+        _canvas.InvalidateRender();
+        _statusCursor.Text = "GRIP：已取消";
+    }
+
+    /// <summary>夹点显示开关（AutoCAD GRIPS）。</summary>
+    private void ToggleGrips()
+    {
+        _canvas.GripsEnabled = !_canvas.GripsEnabled;
+        _statusCursor.Text = _canvas.GripsEnabled ? "GRIPS：夹点已开启" : "GRIPS：夹点已关闭";
+    }
+
     /// <summary>换图时清栈：旧图的实体引用不能留到新图里。</summary>
     private void ResetEditHistory()
     {

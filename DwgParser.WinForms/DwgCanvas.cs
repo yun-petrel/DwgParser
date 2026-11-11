@@ -263,6 +263,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMarquee(g);
         DrawMeasureOverlay(g);
         DrawMoveOverlay(g);
+        DrawGripOverlay(g);
         DrawCrosshair(g);
     }
 
@@ -294,6 +295,7 @@ internal sealed partial class DwgCanvas : Control
     {
         if (!_mouseInside) { ApplyCanvasCursor(); return; }
         if (_dragging) { Cursor = Cursors.SizeAll; return; }
+        if (_gripDragging) { Cursor = Cursors.SizeAll; return; }
         if (_marqueeActive) { Cursor = Cursors.Cross; return; }
         if (_moveActive) { Cursor = Cursors.Cross; return; }
         Cursor = _crosshair ? Cursors.Cross : Cursors.Default;
@@ -455,6 +457,7 @@ internal sealed partial class DwgCanvas : Control
 
         if (e.Button == MouseButtons.Left)
         {
+            if (GripHandleMouseDown(e)) return;
             if (MoveHandleMouseDown(e)) return;
             if (MeasureHandleMouseDown(e)) return;
             _marqueePending = true;
@@ -469,9 +472,10 @@ internal sealed partial class DwgCanvas : Control
         base.OnMouseMove(e);
 
         _mousePos = e.Location;
+        GripHandleMouseMove(e);
         MoveHandleMouseMove(e);
         MeasureHandleMouseMove(e);
-        if ((_crosshair || _measureActive || _moveActive) && _mouseInside) Invalidate();
+        if ((_crosshair || _measureActive || _moveActive || _gripDragging) && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -530,6 +534,8 @@ internal sealed partial class DwgCanvas : Control
 
         if (e.Button != MouseButtons.Left) return;
 
+        if (GripHandleMouseUp(e)) return;
+
         bool wasPending = _marqueePending;
         bool wasActive = _marqueeActive;
         _marqueePending = false;
@@ -586,6 +592,7 @@ internal sealed partial class DwgCanvas : Control
     {
         if (keyData == Keys.Escape)
         {
+            if (GripHandleEscape()) return true;
             if (MoveHandleEscape()) return true;
             if (MeasureHandleEscape()) return true;
             if (_marqueeActive || _marqueePending)
