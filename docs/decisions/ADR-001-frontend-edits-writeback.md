@@ -90,6 +90,7 @@
 
 ## 6. 本轮交付物
 
-- `DwgParser.Cli/WritebackProbe.cs` + `--writeback-probe` 参数（只读诊断，退出码 0/1）。
+- `DwgParser.Cli/WritebackProbe.cs` + `--writeback-probe` 参数（只读诊断，退出码 0/1）；
+  已纳入 G10 只读诊断门（9 fixture x 5 模式全 rc=0，覆盖 38 -> 47 次调用）。
 - 本 ADR；`docs/project-progress.md` 未解决项第 4 条挂接本文。
 - 未改动任何写侧代码、未改动 WinForms 共享分片、未触碰并行在制的 STRETCH 文件。

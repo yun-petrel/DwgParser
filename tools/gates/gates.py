@@ -607,7 +607,8 @@ def gate_g10():
         if not os.path.exists(src):
             continue
         stem = f.get("stem")
-        for mode in ("--strings", "--classes", "--eedaudit", "--fieldize"):
+        for mode in ("--strings", "--classes", "--eedaudit", "--fieldize",
+                     "--writeback-probe"):
             tasks.append((stem, src, [mode]))
 
     acis = next((f for f in fx if f.get("sourceVersion") == "AC1027"
@@ -629,7 +630,8 @@ def gate_g10():
     if fail:
         add("G10", "FAIL", "; ".join(fail))
     else:
-        add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize + acis/preview）"
+        add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize/writeback-probe"
+                           " + acis/preview）"
                            "全 rc=0（{0} 次调用，并行 {1} 路）".format(len(tasks), workers))
 
 
