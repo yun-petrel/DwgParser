@@ -10,19 +10,20 @@ namespace DwgParser.WinForms;
 /// 或 1 段（圆被打断成弧——圆没有端点，只能留一段）。这与 CAD 一致，也符合用户用 BREAK 的真实目的：
 /// 图上要留缺口（管道断开符号、尺寸界线让位、装配间隙）。
 ///
-/// 只做直线/圆/圆弧：多段线的打断要按段插入新顶点、打断点落在弧段上还得把一段弧拆成两段弧，
-/// 拓扑与凸度的联动比这三种单对象复杂得多，先明确报「暂不支持」，避免产出半对半错的轮廓。
+/// 直线/圆/圆弧的分支在本文件；多段线（含圆弧段）单独放在 EntityBreak.Polyline.cs——
+/// 它要按段定位、跨段切分、还把弧段的凸度按扫角比例拆开，几何量级不同，分片更清楚。
 ///
 /// 点会投影到对象上（打断点通常来自对象捕捉，但也不排除用户点偏一点点），
 /// 投影后若两点重合、或都落在同一端点，视为无意义并拒绝，而不是生成一个零长度碎片。
 /// </summary>
-internal static class EntityBreak
+internal static partial class EntityBreak
 {
     /// <summary>打断点容差：相对尺度 1e-9 + 绝对 1e-9，只用于判定两点是否重合。</summary>
     private const double Eps = 1e-9;
 
     public static bool CanBreak(DwgEntity entity) => entity.Kind is
-        DwgEntityType.Line or DwgEntityType.Circle or DwgEntityType.Arc;
+        DwgEntityType.Line or DwgEntityType.Circle or DwgEntityType.Arc
+        or DwgEntityType.LwPolyline or DwgEntityType.Polyline2D;
 
     public static bool TryBreak(
         DwgEntity source, Vec2 p1, Vec2 p2,
@@ -33,7 +34,7 @@ internal static class EntityBreak
 
         if (!CanBreak(source))
         {
-            reason = "打断仅支持直线、圆、圆弧";
+            reason = "打断仅支持直线、圆、圆弧、多段线";
             return false;
         }
 
@@ -43,6 +44,9 @@ internal static class EntityBreak
                 return BreakLine(source, p1, p2, pieces, out reason);
             case DwgEntityType.Arc:
                 return BreakArc(source, p1, p2, pieces, out reason);
+            case DwgEntityType.LwPolyline:
+            case DwgEntityType.Polyline2D:
+                return BreakPolyline(source, p1, p2, pieces, out reason);
             default:
                 return BreakCircle(source, p1, p2, pieces, out reason);
         }

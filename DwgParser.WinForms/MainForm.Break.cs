@@ -4,7 +4,7 @@ using DwgParser.Core.Objects;
 namespace DwgParser.WinForms;
 
 /// <summary>
-/// 打断命令（AutoCAD BREAK 的直线/圆/圆弧分支）：选中一个对象后在画布上点两个打断点，
+/// 打断命令（AutoCAD BREAK 的直线/圆/圆弧/多段线分支）：选中一个对象后在画布上点两个打断点，
 /// 中间那段被删掉，剩下的部分保留为新对象。
 ///
 /// 交互取「先选中一个对象 → 再点两个点」：本项目没有点选实体的画布状态机，
@@ -41,7 +41,7 @@ internal sealed partial class MainForm
         {
             _statusCursor.Text = candidates.Count > 1
                 ? $"{cmd}：请只选一个对象（当前选中 {candidates.Count} 个可打断对象）"
-                : $"{cmd}：请先选中一个直线/圆/圆弧"
+                : $"{cmd}：请先选中一个直线/圆/圆弧/多段线"
                   + (unsupported > 0 ? $"（{unsupported} 个对象类型不支持打断）" : "")
                   + (locked > 0 ? $"（{locked} 个锁定层对象不可编辑）" : "");
             return;

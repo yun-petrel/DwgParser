@@ -370,7 +370,38 @@ brPoly.Bulges.Add(0);
 brPoly.Bulges.Add(0);
 brPoly.Bulges.Add(0);
 brPoly.Bulges.Add(0);
-Ok(!DwgParser.WinForms.EntityBreak.TryBreak(brPoly, new Vec2(5, 0), new Vec2(10, 5), out _, out _), "多段线：明确拒绝打断");
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brPoly, new Vec2(5, 0), new Vec2(10, 5), out var brPolyPieces, out _)
+   && brPolyPieces.Count == 1 && !brPolyPieces[0].Closed, "闭合多段线打断：只剩一条开放链");
+Ok(brPolyPieces.Count == 1 && brPolyPieces[0].Points.Count == 5
+   && Math.Abs(brPolyPieces[0].Points[0].X - 10) < 1e-9 && Math.Abs(brPolyPieces[0].Points[0].Y - 5) < 1e-9
+   && Math.Abs(brPolyPieces[0].Points[4].X - 5) < 1e-9, "闭合多段线打断：从第二点绕回第一点");
+
+var brOpen = new DwgEntity { Handle = 44, Kind = DwgEntityType.LwPolyline };
+brOpen.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10) });
+brOpen.Bulges.AddRange(new[] { 0.0, 0.0 });
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brOpen, new Vec2(5, 0), new Vec2(10, 5), out var brOpenPieces, out _)
+   && brOpenPieces.Count == 2, "开放多段线打断：得到两段");
+Ok(brOpenPieces.Count == 2
+   && brOpenPieces[0].Points.Count == 2 && Math.Abs(brOpenPieces[0].Points[1].X - 5) < 1e-9
+   && brOpenPieces[1].Points.Count == 2 && Math.Abs(brOpenPieces[1].Points[0].Y - 5) < 1e-9,
+   "开放多段线打断：顶点落在打断点处、不跨段");
+
+// 半圆段（bulge=1，扫角 π，圆心 (5,0) R=5，弧在上方）：拆弧时凸度按扫角比例缩
+// bulge 取 -1：顺时针半圆，弧在上方，正好覆盖测试点所在的半平面；圆心 (5,0)、R=5、扫角 -π
+var brArcPoly = new DwgEntity { Handle = 45, Kind = DwgEntityType.LwPolyline };
+brArcPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0) });
+brArcPoly.Bulges.Add(-1.0);
+double q1 = Math.PI * 0.25, q2 = Math.PI * 0.75;
+var brMidA = new Vec2(5 + 5 * Math.Cos(q1), 5 * Math.Sin(q1));
+var brMidB = new Vec2(5 + 5 * Math.Cos(q2), 5 * Math.Sin(q2));
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brArcPoly, brMidA, brMidB, out var brArcPolyPieces, out _)
+   && brArcPolyPieces.Count == 2, "含弧多段线打断：弧段拆成两段");
+Ok(brArcPolyPieces.Count == 2
+   && Math.Abs(brArcPolyPieces[0].Bulges[0] - -Math.Tan(Math.PI / 16)) < 1e-9
+   && Math.Abs(brArcPolyPieces[1].Bulges[0] + Math.Tan(Math.PI / 16)) < 1e-9,
+   "含弧多段线打断：凸度按扫角四分之一的 tan 缩放");
+Ok(!DwgParser.WinForms.EntityBreak.TryBreak(brArcPoly, new Vec2(5, 50), new Vec2(10, 0), out _, out _),
+   "多段线打断点离轮廓太远：拒绝");
 
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
