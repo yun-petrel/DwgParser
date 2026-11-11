@@ -309,6 +309,25 @@ dupPl.Bulges.Add(0);
 dupPl.Bulges.Add(0);
 Ok(DwgParser.WinForms.EntityOffset.Offset(dupPl, new Vec2(0, 5)) is null, "含重合点：偏移返回 null");
 
+Console.WriteLine("== 合并几何（EntityJoin 直线族） ==");
+var jnA = new DwgEntity { Handle = 30, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
+var jnB = new DwgEntity { Handle = 31, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(10, 0) };
+Ok(DwgParser.WinForms.EntityJoin.TryJoin(new[] { jnA, jnB }, out var jnLine, out _)
+   && jnLine!.Kind == DwgEntityType.Line, "共线两段：合并为直线");
+Ok(jnLine is not null && Math.Abs(jnLine.Start.X) < 1e-9 && Math.Abs(jnLine.End.X - 10) < 1e-9,
+   "共线两段：端点 0 -> 10");
+
+var jnC = new DwgEntity { Handle = 32, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(5, 5) };
+Ok(DwgParser.WinForms.EntityJoin.TryJoin(new[] { jnA, jnC }, out var jnPoly, out _)
+   && jnPoly!.Kind == DwgEntityType.LwPolyline && jnPoly.Points.Count == 3, "折线两段：合并为 3 顶点多段线");
+
+var jnD = new DwgEntity { Handle = 33, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(8, 8) };
+Ok(!DwgParser.WinForms.EntityJoin.TryJoin(new[] { jnA, jnB, jnD }, out _, out _), "分叉点：拒绝合并");
+Ok(!DwgParser.WinForms.EntityJoin.TryJoin(
+       new[] { jnA, new DwgEntity { Handle = 34, Kind = DwgEntityType.Line, Start = new Vec2(100, 100), End = new Vec2(110, 100) } },
+       out _, out _), "不相接：拒绝合并");
+Ok(!DwgParser.WinForms.EntityJoin.TryJoin(new[] { jnA }, out _, out _), "单对象：拒绝合并");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {
