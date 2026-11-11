@@ -177,6 +177,8 @@ internal sealed partial class MainForm
 
         var draw = new ToolStripMenuItem("绘图(&D)");
         draw.DropDownItems.Add(Item("直线", Keys.None, (_, _) => BeginDraw(DrawKind.Line)));
+        draw.DropDownItems.Add(Item("矩形", Keys.None, (_, _) => BeginDraw(DrawKind.Rect)));
+        draw.DropDownItems.Add(Item("多段线", Keys.None, (_, _) => BeginDraw(DrawKind.Pline)));
         draw.DropDownItems.Add(Item("圆", Keys.None, (_, _) => BeginDraw(DrawKind.Circle)));
         draw.DropDownItems.Add(Item("圆弧（三点）", Keys.None, (_, _) => BeginDraw(DrawKind.Arc)));
 

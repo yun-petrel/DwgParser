@@ -5,7 +5,7 @@ using DwgParser.Core.Objects;
 
 namespace DwgParser.WinForms;
 
-internal enum DrawKind { Line, Circle, Arc }
+internal enum DrawKind { Line, Circle, Arc, Rect, Pline }
 
 /// <summary>
 /// 三点弧的几何解算。绘图与拖动预览共用同一套解算，避免"预览画出来的弧"与"落点建出来的弧"不一致。
@@ -99,9 +99,9 @@ internal sealed partial class DwgCanvas
 
     private int DrawPointsNeeded => _drawKind switch
     {
-        DrawKind.Line or DrawKind.Circle => 2,
+        DrawKind.Line or DrawKind.Circle or DrawKind.Rect => 2,
         DrawKind.Arc => 3,
-        _ => 0
+        _ => 0 // PLINE 点数不设上限，靠 Enter / Esc / 右键收尾
     };
 
     /// <summary>左键取点。返回 true 表示本次按下已由绘制模式消费。</summary>
@@ -127,6 +127,13 @@ internal sealed partial class DwgCanvas
             _drawPoints.Add(seg[1]); // 连续画：上一段终点就是下一段起点
             _drawSnap = null;
             DrawCompleted?.Invoke(kind, seg);
+            Invalidate();
+            return true;
+        }
+
+        if (kind == DrawKind.Pline)
+        {
+            _drawSnap = null; // 多点连续取点：收尾时一次性建一条多段线，而不是每点建一个实体
             Invalidate();
             return true;
         }
@@ -158,22 +165,32 @@ internal sealed partial class DwgCanvas
         if (_drawKind is not null) Invalidate();
     }
 
-    /// <summary>Esc：退出绘制模式，已画的段保留（与 AutoCAD 一致）。</summary>
+    /// <summary>Esc：退出绘制模式。LINE 已画的段保留；PLINE 点数够就先落成多段线（与 AutoCAD 一致）。</summary>
     private bool DrawHandleEscape()
     {
         if (_drawKind is not { } kind) return false;
-        EndDraw();
-        DrawCancelled?.Invoke(kind);
+        FinishDrawMode(kind);
         return true;
     }
 
-    /// <summary>Enter / 右键：结束当前绘制模式（LINE 连续段收尾）。</summary>
+    /// <summary>Enter / 右键：结束当前绘制模式（LINE 连续段、PLINE 多点收尾）。</summary>
     private bool DrawHandleFinish()
     {
         if (_drawKind is not { } kind) return false;
-        EndDraw();
-        DrawCancelled?.Invoke(kind);
+        FinishDrawMode(kind);
         return true;
+    }
+
+    /// <summary>
+    /// 收尾。PLINE 攒够两点一次性抛出去建一条多段线——若每点建一个实体，撤销一次只回退一段，
+    /// 与"一条多段线"的直觉不符；不足两点则只算取消。
+    /// </summary>
+    private void FinishDrawMode(DrawKind kind)
+    {
+        var points = _drawPoints.ToArray();
+        EndDraw();
+        if (kind == DrawKind.Pline && points.Length >= 2) DrawCompleted?.Invoke(kind, points);
+        else DrawCancelled?.Invoke(kind);
     }
 
     private void DrawDrawOverlay(Graphics g)
@@ -212,6 +229,32 @@ internal sealed partial class DwgCanvas
                 break;
             }
 
+            case DrawKind.Rect:
+            {
+                if (_drawPoints.Count == 0) break;
+                var origin = _drawPoints[0];
+                var a = ScreenOf(origin);
+                g.DrawRectangle(pen, Math.Min(a.X, cs.X), Math.Min(a.Y, cs.Y),
+                    Math.Abs(cs.X - a.X), Math.Abs(cs.Y - a.Y));
+                DrawLabel(g, cs.X + 10, cs.Y - 24,
+                    SizeLabel(Math.Abs(cur.X - origin.X), Math.Abs(cur.Y - origin.Y)));
+                break;
+            }
+
+            case DrawKind.Pline:
+            {
+                if (_drawPoints.Count == 0) break;
+                if (_drawPoints.Count > 1)
+                {
+                    var pts = new Point[_drawPoints.Count];
+                    for (int i = 0; i < _drawPoints.Count; i++) pts[i] = ScreenOf(_drawPoints[i]);
+                    g.DrawLines(pen, pts);
+                }
+                g.DrawLine(pen, ScreenOf(_drawPoints[^1]), cs);
+                DrawLabel(g, cs.X + 10, cs.Y - 24, LengthLabel(Distance(_drawPoints[^1], cur)));
+                break;
+            }
+
             case DrawKind.Arc:
                 if (_drawPoints.Count == 1)
                 {
@@ -243,4 +286,7 @@ internal sealed partial class DwgCanvas
 
     private static string LengthLabel(double value)
         => string.Format(CultureInfo.InvariantCulture, "{0:0.###}", value);
+
+    private static string SizeLabel(double w, double h)
+        => string.Format(CultureInfo.InvariantCulture, "{0:0.###} x {1:0.###}", w, h);
 }

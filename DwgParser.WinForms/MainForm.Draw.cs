@@ -4,7 +4,7 @@ using DwgParser.Core.Objects;
 namespace DwgParser.WinForms;
 
 /// <summary>
-/// 绘图命令（LINE / CIRCLE / ARC）。分工与 MOVE/COPY 一致：画布只管鼠标取点与预览，
+/// 绘图命令（LINE / CIRCLE / ARC / RECTANG / PLINE）。分工与 MOVE/COPY 一致：画布只管鼠标取点与预览，
 /// 主窗体负责把点变成实体、入场景、入撤销栈、刷新选择与列表——画布不碰图纸状态（当前图层等）。
 /// </summary>
 internal sealed partial class MainForm
@@ -35,6 +35,8 @@ internal sealed partial class MainForm
         {
             DrawKind.Line => "LINE：指定第一点（Enter / Esc / 右键结束）",
             DrawKind.Circle => "CIRCLE：指定圆心（Esc 取消）",
+            DrawKind.Rect => "RECTANG：指定第一个角点（Esc 取消）",
+            DrawKind.Pline => "PLINE：指定起点（Enter / Esc / 右键结束）",
             _ => "ARC：指定起点（三点弧：起点 → 弧上一点 → 终点）"
         };
     }
@@ -65,7 +67,7 @@ internal sealed partial class MainForm
         UpdateEditMenuState();
 
         _statusCursor.Text = $"{KindName(kind)}：已创建 1 个实体（Ctrl+Z 可撤销）"
-            + (kind == DrawKind.Line ? "；继续指定下一点，Enter / Esc 结束" : "");
+            + (kind is DrawKind.Line or DrawKind.Pline ? "；继续指定下一点，Enter / Esc 结束" : "");
     }
 
     private void OnDrawCancelled(DrawKind kind)
@@ -77,6 +79,8 @@ internal sealed partial class MainForm
     {
         DrawKind.Line => "LINE",
         DrawKind.Circle => "CIRCLE",
+        DrawKind.Rect => "RECTANG",
+        DrawKind.Pline => "PLINE",
         _ => "ARC"
     };
 
@@ -107,6 +111,33 @@ internal sealed partial class MainForm
                 e.Kind = DwgEntityType.Circle;
                 e.Center = points[0];
                 e.Radius = r;
+                return e;
+            }
+
+            case DrawKind.Rect:
+            {
+                if (points.Count < 2) return null;
+                var p0 = points[0];
+                var p2 = points[1];
+                if (p0.X == p2.X || p0.Y == p2.Y) return null; // 宽或高为零：退化矩形不建
+                e.Kind = DwgEntityType.LwPolyline;
+                e.Closed = true;
+                e.Points.Add(p0);
+                e.Points.Add(new Vec2(p2.X, p0.Y));
+                e.Points.Add(p2);
+                e.Points.Add(new Vec2(p0.X, p2.Y));
+                return e;
+            }
+
+            case DrawKind.Pline:
+            {
+                if (points.Count < 2) return null;
+                bool anySegment = false;
+                for (int i = 1; i < points.Count; i++)
+                    if (points[i] != points[i - 1]) { anySegment = true; break; }
+                if (!anySegment) return null; // 所有点重合：零长度多段线不建
+                e.Kind = DwgEntityType.LwPolyline;
+                foreach (var p in points) e.Points.Add(p);
                 return e;
             }
 
