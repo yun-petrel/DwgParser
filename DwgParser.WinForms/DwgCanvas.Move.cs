@@ -45,6 +45,23 @@ internal sealed partial class DwgCanvas
     /// </summary>
     public bool MovePreviewCopy { get; set; }
 
+    /// <summary>是否已取到基点：命令行输入相对位移时要有起点。</summary>
+    public bool MoveHasBase => _moveBase is not null;
+
+    /// <summary>
+    /// 用命令行输入的相对位移代替第二点（AutoCAD 的 @dx,dy 写法）。
+    /// 位移换算成 target = base + (dx, dy)，与两次点选走同一条 MoveRequested 通道。
+    /// </summary>
+    public bool FinishMoveWithOffset(double dx, double dy)
+    {
+        if (!_moveActive || _moveBase is not { } basePoint) return false;
+        if (!double.IsFinite(dx) || !double.IsFinite(dy)) return false;
+
+        ResetMoveState();
+        if (dx != 0 || dy != 0) MoveRequested?.Invoke(basePoint, new Vec2(basePoint.X + dx, basePoint.Y + dy));
+        return true;
+    }
+
     private bool MoveHandleMouseDown(MouseEventArgs e)
     {
         if (!_moveActive || e.Button != MouseButtons.Left || _scene == null) return false;

@@ -40,6 +40,24 @@ internal sealed partial class DwgCanvas
         }
     }
 
+    /// <summary>是否已取到基点：命令行输入角度时要有基点才有旋转中心。</summary>
+    public bool RotateHasBase => _rotateBase is not null;
+
+    /// <summary>
+    /// 用命令行输入的角度（度）代替第二点。正角逆时针、负角顺时针，与 AutoCAD 的角度约定一致。
+    /// 只在已定基点的窗口里生效，返回 true 表示这次输入已被取点模式消费。
+    /// </summary>
+    public bool FinishRotateWithDegrees(double degrees)
+    {
+        if (!_rotateActive || _rotateBase is not { } basePoint) return false;
+        if (!double.IsFinite(degrees)) return false;
+
+        double angle = degrees * Math.PI / 180.0;
+        ResetRotateState();
+        if (Math.Abs(angle) > 1e-12) RotateRequested?.Invoke(basePoint, angle);
+        return true;
+    }
+
     private bool RotateHandleMouseDown(MouseEventArgs e)
     {
         if (!_rotateActive || e.Button != MouseButtons.Left || _scene == null) return false;

@@ -136,6 +136,8 @@ internal sealed partial class MainForm
         }
 
         PushCommandHistory(text);
+        // 取点阶段（基点已定、等第二点）优先把数值当作参数：ROTATE 角度 / SCALE 比例 / MOVE 相对位移
+        if (TryNumericInput(text)) return;
         RunCommand(text);
     }
 

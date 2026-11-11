@@ -44,6 +44,23 @@ internal sealed partial class DwgCanvas
         }
     }
 
+    /// <summary>是否已取到基点：命令行输入比例时要有基准点。</summary>
+    public bool ScaleHasBase => _scaleBase is not null;
+
+    /// <summary>
+    /// 用命令行输入的比例因子代替第二点。k 必须为正，与 EntityScale 的拒绝判据一致——
+    /// 这里先拦一道，免得事件抛出后主窗体再报一次「未做改动」。
+    /// </summary>
+    public bool FinishScaleWithFactor(double k)
+    {
+        if (!_scaleActive || _scaleBase is not { } basePoint) return false;
+        if (!double.IsFinite(k) || k <= 0) return false;
+
+        ResetScaleState();
+        if (Math.Abs(k - 1) > 1e-12) ScaleRequested?.Invoke(basePoint, k);
+        return true;
+    }
+
     private bool ScaleHandleMouseDown(MouseEventArgs e)
     {
         if (!_scaleActive || e.Button != MouseButtons.Left || _scene == null) return false;

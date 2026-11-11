@@ -289,7 +289,7 @@ internal sealed partial class MainForm
         _statusCursor.Text = $"{cmd}：指定基点（{targets.Count} 个对象"
             + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
             + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
-            + "；Esc 取消）";
+            + "；落点也可在命令行输入 @ΔX,ΔY；Esc 取消）";
     }
 
     private void CompleteTransform(Vec2 basePoint, Vec2 target)
@@ -519,7 +519,7 @@ internal sealed partial class MainForm
         _statusCursor.Text = $"SCALE：指定基点（{targets.Count} 个对象"
             + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
             + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
-            + "；Esc 取消）";
+            + "；定基点后可直接输入比例 k；Esc 取消）";
     }
 
     private void CompleteScale(Vec2 basePoint, double k)
@@ -682,7 +682,7 @@ internal sealed partial class MainForm
         _statusCursor.Text = $"{cmd}：指定基点（{targets.Count} 个对象"
             + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
             + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
-            + "；Esc 取消）";
+            + "；定基点后可直接输入角度（度）；Esc 取消）";
     }
 
     private void CompleteRotate(Vec2 basePoint, double angle)
