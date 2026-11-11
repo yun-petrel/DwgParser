@@ -21,6 +21,8 @@ internal sealed partial class MainForm
         _canvas.ScaleCancelled += CancelScale;
         _canvas.OffsetPointPicked += CompleteOffset;
         _canvas.OffsetCancelled += CancelOffset;
+        _canvas.MirrorRequested += CompleteMirror;
+        _canvas.MirrorCancelled += CancelMirror;
         _canvas.GripRequested += OnGripCommitted;
         _canvas.GripCancelled += OnGripCancelled;
         _canvas.DrawCompleted += OnDrawCompleted;
@@ -38,6 +40,9 @@ internal sealed partial class MainForm
         _btnMeasure.Checked = false; // 取点语义互斥：绘制与测距不能同时吃左键
         _canvas.MoveActive = false;   // 平移/旋转的取点也必须让位，否则左键先被它们吃掉
         _canvas.RotateActive = false;
+        _canvas.ScaleActive = false;
+        _canvas.OffsetActive = false;
+        _canvas.MirrorActive = false;
         _canvas.BeginDraw(kind);
         _statusCursor.Text = kind switch
         {

@@ -280,6 +280,10 @@ internal sealed partial class MainForm
         _transformUnsupported = unsupported;
 
         _btnMeasure.Checked = false; // 先退出测距，避免两套取点叠加
+        _canvas.RotateActive = false;
+        _canvas.ScaleActive = false;
+        _canvas.OffsetActive = false;
+        _canvas.MirrorActive = false;
         _canvas.MovePreviewCopy = copy;
         _canvas.MoveActive = true;
         _statusCursor.Text = $"{cmd}：指定基点（{targets.Count} 个对象"
@@ -400,6 +404,7 @@ internal sealed partial class MainForm
         _canvas.MoveActive = false;
         _canvas.RotateActive = false;
         _canvas.ScaleActive = false;
+        _canvas.MirrorActive = false;
         _canvas.OffsetSource = _offsetSource;
         _canvas.OffsetActive = true;
         _statusCursor.Text = "OFFSET：指定通过点（连续偏移，Esc 结束）"
@@ -507,6 +512,8 @@ internal sealed partial class MainForm
         _btnMeasure.Checked = false;
         _canvas.MoveActive = false;
         _canvas.RotateActive = false;
+        _canvas.OffsetActive = false;
+        _canvas.MirrorActive = false;
         _canvas.ScaleReference = reference;
         _canvas.ScaleActive = true;
         _statusCursor.Text = $"SCALE：指定基点（{targets.Count} 个对象"
@@ -668,6 +675,9 @@ internal sealed partial class MainForm
 
         _btnMeasure.Checked = false;   // 取点语义互斥
         _canvas.MoveActive = false;    // 平移与旋转不能同时吃左键
+        _canvas.ScaleActive = false;
+        _canvas.OffsetActive = false;
+        _canvas.MirrorActive = false;
         _canvas.RotateActive = true;
         _statusCursor.Text = $"{cmd}：指定基点（{targets.Count} 个对象"
             + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
