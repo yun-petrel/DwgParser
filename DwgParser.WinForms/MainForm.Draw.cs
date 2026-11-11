@@ -15,6 +15,8 @@ internal sealed partial class MainForm
         _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
         _canvas.MoveRequested += CompleteTransform;
         _canvas.MoveCancelled += CancelTransform;
+        _canvas.BreakRequested += CompleteBreak;
+        _canvas.BreakCancelled += CancelBreak;
         _canvas.RotateRequested += CompleteRotate;
         _canvas.RotateCancelled += CancelRotate;
         _canvas.ScaleRequested += CompleteScale;

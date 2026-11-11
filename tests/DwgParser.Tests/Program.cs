@@ -328,6 +328,50 @@ Ok(!DwgParser.WinForms.EntityJoin.TryJoin(
        out _, out _), "不相接：拒绝合并");
 Ok(!DwgParser.WinForms.EntityJoin.TryJoin(new[] { jnA }, out _, out _), "单对象：拒绝合并");
 
+Console.WriteLine("== 打断几何（EntityBreak 直线/圆/圆弧） ==");
+var brLine = new DwgEntity { Handle = 40, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brLine, new Vec2(3, 0), new Vec2(7, 0), out var brPieces, out _)
+   && brPieces.Count == 2, "直线打断：得到两段");
+Ok(brPieces.Count == 2
+   && Math.Abs(brPieces[0].Start.X) < 1e-9 && Math.Abs(brPieces[0].End.X - 3) < 1e-9
+   && Math.Abs(brPieces[1].Start.X - 7) < 1e-9 && Math.Abs(brPieces[1].End.X - 10) < 1e-9,
+   "直线打断：保留 [0,3] 与 [7,10]，删掉中间");
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brLine, new Vec2(0, 0), new Vec2(5, 0), out var brPieces2, out _)
+   && brPieces2.Count == 1 && Math.Abs(brPieces2[0].Start.X - 5) < 1e-9, "直线打断：一端点是断点只留一段");
+Ok(!DwgParser.WinForms.EntityBreak.TryBreak(brLine, new Vec2(3, 5), new Vec2(7, 0), out _, out _), "打断点离线：拒绝");
+
+var brArc = new DwgEntity
+{
+    Handle = 41,
+    Kind = DwgEntityType.Arc,
+    Center = new Vec2(0, 0),
+    Radius = 10,
+    StartAngle = 0,
+    EndAngle = Math.PI / 2
+};
+var brA1 = new Vec2(10 * Math.Cos(0.5), 10 * Math.Sin(0.5));
+var brA2 = new Vec2(10 * Math.Cos(1.0), 10 * Math.Sin(1.0));
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brArc, brA1, brA2, out var brArcPieces, out _)
+   && brArcPieces.Count == 2, "圆弧打断：得到两段");
+Ok(brArcPieces.Count == 2
+   && Math.Abs(brArcPieces[0].EndAngle - 0.5) < 1e-6
+   && Math.Abs(brArcPieces[1].StartAngle - 1.0) < 1e-6, "圆弧打断：角度 [0,0.5] 与 [1.0,π/2]");
+
+var brCircle = new DwgEntity { Handle = 42, Kind = DwgEntityType.Circle, Center = new Vec2(0, 0), Radius = 10 };
+Ok(DwgParser.WinForms.EntityBreak.TryBreak(brCircle, new Vec2(10, 0), new Vec2(0, 10), out var brCirPieces, out _)
+   && brCirPieces.Count == 1 && brCirPieces[0].Kind == DwgEntityType.Arc, "圆打断：变成一段圆弧");
+Ok(brCirPieces.Count == 1
+   && Math.Abs(brCirPieces[0].StartAngle - Math.PI / 2) < 1e-6
+   && Math.Abs(brCirPieces[0].EndAngle - Math.PI * 2) < 1e-6, "圆打断：保留 pi/2 -> 2pi 的 3/4 圈");
+
+var brPoly = new DwgEntity { Handle = 43, Kind = DwgEntityType.LwPolyline, Closed = true };
+brPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10), new Vec2(0, 10) });
+brPoly.Bulges.Add(0);
+brPoly.Bulges.Add(0);
+brPoly.Bulges.Add(0);
+brPoly.Bulges.Add(0);
+Ok(!DwgParser.WinForms.EntityBreak.TryBreak(brPoly, new Vec2(5, 0), new Vec2(10, 5), out _, out _), "多段线：明确拒绝打断");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

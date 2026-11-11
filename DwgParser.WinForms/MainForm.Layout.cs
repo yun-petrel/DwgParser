@@ -180,6 +180,8 @@ internal sealed partial class MainForm
         fillet.Click += (_, _) => BeginFillet();
         var join = new ToolStripMenuItem("合并选中对象") { ShortcutKeyDisplayString = "J" };
         join.Click += (_, _) => BeginJoin();
+        var breakItem = new ToolStripMenuItem("打断…") { ShortcutKeyDisplayString = "BR" };
+        breakItem.Click += (_, _) => BeginBreak();
 
         edit.DropDownOpening += (_, _) =>
         {
@@ -196,6 +198,7 @@ internal sealed partial class MainForm
             chamfer.Enabled = has;
             fillet.Enabled = has;
             join.Enabled = _canvas.SelectionCount >= 2;
+            breakItem.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(move);
@@ -209,6 +212,7 @@ internal sealed partial class MainForm
         edit.DropDownItems.Add(chamfer);
         edit.DropDownItems.Add(fillet);
         edit.DropDownItems.Add(join);
+        edit.DropDownItems.Add(breakItem);
         edit.DropDownItems.Add(erase);
 
         var draw = new ToolStripMenuItem("绘图(&D)");
