@@ -264,6 +264,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMeasureOverlay(g);
         DrawMoveOverlay(g);
         DrawRotateOverlay(g);
+        DrawScaleOverlay(g);
         DrawGripOverlay(g);
         DrawDrawOverlay(g);
         DrawCrosshair(g);
@@ -302,6 +303,7 @@ internal sealed partial class DwgCanvas : Control
         if (_marqueeActive) { Cursor = Cursors.Cross; return; }
         if (_moveActive) { Cursor = Cursors.Cross; return; }
         if (_rotateActive) { Cursor = Cursors.Cross; return; }
+        if (_scaleActive) { Cursor = Cursors.Cross; return; }
         Cursor = _crosshair ? Cursors.Cross : Cursors.Default;
     }
 
@@ -465,6 +467,7 @@ internal sealed partial class DwgCanvas : Control
             if (GripHandleMouseDown(e)) return;
             if (MoveHandleMouseDown(e)) return;
             if (RotateHandleMouseDown(e)) return;
+            if (ScaleHandleMouseDown(e)) return;
             if (MeasureHandleMouseDown(e)) return;
             _marqueePending = true;
             _marqueeActive = false;
@@ -482,9 +485,10 @@ internal sealed partial class DwgCanvas : Control
         GripHandleMouseMove(e);
         MoveHandleMouseMove(e);
         RotateHandleMouseMove(e);
+        ScaleHandleMouseMove(e);
         MeasureHandleMouseMove(e);
-        if ((_crosshair || _measureActive || _moveActive || _rotateActive || _gripDragging
-             || _drawKind is not null) && _mouseInside) Invalidate();
+        if ((_crosshair || _measureActive || _moveActive || _rotateActive || _scaleActive
+             || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -609,6 +613,7 @@ internal sealed partial class DwgCanvas : Control
             if (GripHandleEscape()) return true;
             if (MoveHandleEscape()) return true;
             if (RotateHandleEscape()) return true;
+            if (ScaleHandleEscape()) return true;
             if (MeasureHandleEscape()) return true;
             if (_marqueeActive || _marqueePending)
             {

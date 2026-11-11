@@ -237,6 +237,50 @@ internal sealed class RotateEditUnit : EditUnit
 }
 
 /// <summary>
+/// 缩放单元：只存基点与比例，撤销传 1/k——只要 k > 0，逆系数就是精确复原，
+/// 同样不必为每个顶点留旧坐标。
+/// </summary>
+internal sealed class ScaleEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly double _bx;
+    private readonly double _by;
+    private readonly double _k;
+
+    public ScaleEditUnit(double bx, double by, double k)
+    {
+        _bx = bx;
+        _by = by;
+        _k = k;
+    }
+
+    public override string Label => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+        "缩放 {0} 个实体（k = {1:0.###}，基点 {2:0.###}, {3:0.###}）",
+        _entities.Count, _k, _bx, _by);
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(DwgEntity entity)
+    {
+        if (!EntityScale.CanScale(entity)) return false;
+        _entities.Add(entity);
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        double k = undo ? 1.0 / _k : _k;
+        foreach (var e in _entities)
+        {
+            EntityScale.TryScale(e, _bx, _by, k);
+            scene.InvalidateBounds(e);
+        }
+
+        scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
 /// 新增实体单元（COPY 的副本、LINE/CIRCLE/ARC 画出的对象共用）。
 /// 新对象按「追加到末尾」的索引登记：撤销按索引降序移除、重做按索引升序插回，
 /// 与 ERASE 共用同一套索引语义——不必为「新增」另发明一套增删协议。

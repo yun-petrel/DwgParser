@@ -17,6 +17,8 @@ internal sealed partial class MainForm
         _canvas.MoveCancelled += CancelTransform;
         _canvas.RotateRequested += CompleteRotate;
         _canvas.RotateCancelled += CancelRotate;
+        _canvas.ScaleRequested += CompleteScale;
+        _canvas.ScaleCancelled += CancelScale;
         _canvas.GripRequested += OnGripCommitted;
         _canvas.GripCancelled += OnGripCancelled;
         _canvas.DrawCompleted += OnDrawCompleted;

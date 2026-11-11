@@ -356,6 +356,105 @@ internal sealed partial class MainForm
             + "（Ctrl+Z 可撤销）";
     }
 
+    private List<DwgEntity>? _scaleTargets;
+
+    /// <summary>
+    /// 缩放选中对象（AutoCAD SCALE）。第二点给的是比例参照点：
+    /// k = 基点→光标距离 / 参照长度，参照长度取选中集包围盒的半对角线，
+    /// 于是光标落在包围盒角点时 k 恰好为 1，往外拖放大、往里拖缩小。
+    /// </summary>
+    private void BeginScale()
+    {
+        if (_scene == null)
+        {
+            _statusCursor.Text = "SCALE：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "SCALE：请先选择对象";
+            return;
+        }
+
+        var targets = new List<DwgEntity>();
+        int locked = 0, unsupported = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            if (!EntityScale.CanScale(e)) { unsupported++; continue; }
+            targets.Add(e);
+        }
+
+        if (targets.Count == 0)
+        {
+            _statusCursor.Text = locked > 0
+                ? $"SCALE：{locked} 个对象位于锁定层，不可缩放"
+                : $"SCALE：选中的 {unsupported} 个对象类型暂不支持缩放";
+            return;
+        }
+
+        // 参照长度：选中集包围盒半对角线；包围盒不可用时退化为 1，保证 k 仍可计算
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+        bool any = false;
+        foreach (var e in targets)
+        {
+            var b = _scene.BoundsOf(e);
+            if (!b.IsFinite) continue;
+            any = true;
+            minX = Math.Min(minX, b.MinX);
+            minY = Math.Min(minY, b.MinY);
+            maxX = Math.Max(maxX, b.MaxX);
+            maxY = Math.Max(maxY, b.MaxY);
+        }
+
+        double reference = 1.0;
+        if (any)
+        {
+            double w = maxX - minX, h = maxY - minY;
+            double half = Math.Sqrt(w * w + h * h) / 2.0;
+            if (half > 1e-9) reference = half;
+        }
+
+        _scaleTargets = targets;
+        _btnMeasure.Checked = false;
+        _canvas.MoveActive = false;
+        _canvas.RotateActive = false;
+        _canvas.ScaleReference = reference;
+        _canvas.ScaleActive = true;
+        _statusCursor.Text = $"SCALE：指定基点（{targets.Count} 个对象"
+            + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
+            + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
+            + "；Esc 取消）";
+    }
+
+    private void CompleteScale(Vec2 basePoint, double k)
+    {
+        var targets = _scaleTargets;
+        _scaleTargets = null;
+        if (_scene == null || targets is not { Count: > 0 }) return;
+
+        var unit = new ScaleEditUnit(basePoint.X, basePoint.Y, k);
+        foreach (var e in targets) unit.Record(e);
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        _canvas.InvalidateRender();
+        foreach (var e in targets) UpdateListRow(e);
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        _statusCursor.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "SCALE：已缩放 {0} 个对象 k = {1:0.###}（Ctrl+Z 可撤销）", targets.Count, k);
+    }
+
+    private void CancelScale()
+    {
+        _scaleTargets = null;
+        _statusCursor.Text = "SCALE：已取消";
+    }
+
     private List<DwgEntity>? _rotateTargets;
     private int _rotateLocked;
     private int _rotateUnsupported;
