@@ -22,11 +22,11 @@ namespace DwgParser.WinForms;
 internal static partial class EntityBreak
 {
     /// <summary>多段线的一段：直线段 IsArc=false，弧段带圆心/半径/扫角（弧度，带符号）。</summary>
-    private readonly record struct BSeg(
+    internal readonly record struct BSeg(
         Vec2 A, Vec2 B, double Bulge, bool IsArc, Vec2 C, double R, double Delta);
 
     /// <summary>多段线的容差：相对整体对角尺度 1e-2（打断点通常来自捕捉，但不能把手点偏差判成错）。</summary>
-    private const double PolyRelTol = 1e-2;
+    internal const double PolyRelTol = 1e-2;
 
     private static bool BreakPolyline(
         DwgEntity source, Vec2 p1, Vec2 p2, List<DwgEntity> pieces, out string reason)
@@ -93,7 +93,7 @@ internal static partial class EntityBreak
     }
 
     /// <summary>拆段；返回 null 表示数据本身不支持（点数不足、重合点、凸度非法、弧半径退化）。</summary>
-    private static List<BSeg>? BuildSegs(DwgEntity entity)
+    internal static List<BSeg>? BuildSegs(DwgEntity entity)
     {
         var pts = entity.Points;
         if (pts.Count < 2) return null;
@@ -136,7 +136,7 @@ internal static partial class EntityBreak
     }
 
     /// <summary>定位：返回沿走向的一维坐标 s ∈ [0, n]；超出容差返回 false。</summary>
-    private static bool TryLocate(List<BSeg> segs, Vec2 p, double tol, out double s)
+    internal static bool TryLocate(List<BSeg> segs, Vec2 p, double tol, out double s)
     {
         s = 0;
         int best = -1;
@@ -209,7 +209,7 @@ internal static partial class EntityBreak
     }
 
     /// <summary>取沿走向 [sStart, sEnd] 的子链（sEnd 可大于段数表示绕回起点）。</summary>
-    private static bool TryBuildChain(
+    internal static bool TryBuildChain(
         List<BSeg> segs, double sStart, double sEnd, out List<Vec2> verts, out List<double> bulges)
     {
         verts = new List<Vec2>();
@@ -238,7 +238,7 @@ internal static partial class EntityBreak
         return verts.Count >= 2;
     }
 
-    private static DwgEntity MakePiece(DwgEntity source, List<Vec2> verts, List<double> bulges)
+    internal static DwgEntity MakePiece(DwgEntity source, List<Vec2> verts, List<double> bulges)
     {
         var piece = source.Clone();
         piece.Points.Clear();
@@ -250,7 +250,7 @@ internal static partial class EntityBreak
     }
 
     /// <summary>整体对角尺度：容差按对象实际大小定，避免固定像素值在大图/小图上都失真。</summary>
-    private static double DiagonalOf(DwgEntity entity)
+    internal static double DiagonalOf(DwgEntity entity)
     {
         double minX = double.MaxValue, minY = double.MaxValue;
         double maxX = double.MinValue, maxY = double.MinValue;

@@ -539,6 +539,53 @@ DwgParser.WinForms.EntityStretch.BuildPlan(new List<DwgEntity> { stCircle },
 Ok(stGrips.Count == 1 && stGrips[0].GripIndex == 0
    && Math.Abs(stGrips[0].NewPoint.Y - 8) < 1e-9, "圆心在窗内：整体移动圆");
 
+Console.WriteLine("== 修剪几何（EntityTrim 多段线目标） ==");
+var trPl = new DwgEntity { Handle = 80, Kind = DwgEntityType.LwPolyline };
+trPl.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10) });
+trPl.Bulges.AddRange(new[] { 0.0, 0.0 });
+var trBdL = new DwgEntity { Handle = 81, Kind = DwgEntityType.Line, Start = new Vec2(4, -5), End = new Vec2(4, 5) };
+var trBdR = new DwgEntity { Handle = 82, Kind = DwgEntityType.Line, Start = new Vec2(7, -5), End = new Vec2(7, 5) };
+var trOne = new List<DwgEntity> { trBdL };
+
+Ok(DwgParser.WinForms.EntityTrim.CanTrim(trPl), "多段线可作为修剪目标");
+
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trPl, new Vec2(2, 0), trOne, out var trP1, out _)
+   && trP1.Count == 1
+   && trP1[0].Points.Count == 3
+   && Math.Abs(trP1[0].Points[0].X - 4) < 1e-6 && Math.Abs(trP1[0].Points[0].Y) < 1e-9
+   && !trP1[0].Closed,
+   "多段线：点击第一段左半，剪掉头部，余一条从交点起");
+
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trPl, new Vec2(6, 0), trOne, out var trP2, out _)
+   && trP2.Count == 1
+   && trP2[0].Points.Count == 2
+   && Math.Abs(trP2[0].Points[1].X - 4) < 1e-6,
+   "多段线：点击第一段右半，剪掉尾部，余一条到交点止");
+
+var trTwo = new List<DwgEntity> { trBdL, trBdR };
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trPl, new Vec2(5, 0), trTwo, out var trP3, out _)
+   && trP3.Count == 2
+   && Math.Abs(trP3[0].Points[^1].X - 4) < 1e-6
+   && Math.Abs(trP3[1].Points[0].X - 7) < 1e-6,
+   "多段线：两个切点夹住点击段，剪掉中间，余两条");
+
+var trBox = new DwgEntity { Handle = 83, Kind = DwgEntityType.LwPolyline, Closed = true };
+trBox.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10), new Vec2(0, 10) });
+trBox.Bulges.AddRange(new[] { 0.0, 0.0, 0.0, 0.0 });
+var trHLine = new DwgEntity { Handle = 84, Kind = DwgEntityType.Line, Start = new Vec2(-5, 5), End = new Vec2(15, 5) };
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trBox, new Vec2(5, 10), new List<DwgEntity> { trHLine },
+       out var trP4, out _)
+   && trP4.Count == 1 && !trP4[0].Closed
+   && trP4[0].Points.Count == 4
+   && Math.Abs(trP4[0].Points[0].X) < 1e-6 && Math.Abs(trP4[0].Points[0].Y - 5) < 1e-6
+   && Math.Abs(trP4[0].Points[^1].X - 10) < 1e-6 && Math.Abs(trP4[0].Points[^1].Y - 5) < 1e-6,
+   "闭合多段线：删一段后成为一条开放链，从区间终点绕回起点");
+
+var trFar = new DwgEntity { Handle = 85, Kind = DwgEntityType.Line, Start = new Vec2(4, 20), End = new Vec2(4, 30) };
+Ok(!DwgParser.WinForms.EntityTrim.TryTrim(trPl, new Vec2(2, 0), new List<DwgEntity> { trFar },
+       out _, out string trWhy2) && trWhy2.Contains("没有交点"),
+   "多段线与不相交的边界：拒绝而不是瞎删");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

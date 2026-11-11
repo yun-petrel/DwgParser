@@ -11,8 +11,11 @@ namespace DwgParser.WinForms;
 /// 因此裁剪区间的那一步与 <see cref="EntityBreak"/> 完全同构——排序参数、去重、按点击参数定位区间、
 /// 克隆剩余段。撤销也照 BREAK 的做法：Composite(删源 + 追加剩余段)，一次 Ctrl+Z 回原状。
 ///
-/// 只做直线/圆/圆弧：多段线的修剪要按段插入新顶点、删到弧段还得把一段弧拆成两段，
-/// 拓扑与凸度的联动远复杂于这三种单对象，先明确报「暂不支持」，不产出半对半错的轮廓。
+/// 目标覆盖直线/圆/圆弧以及多段线：多段线的修剪按一维坐标 s∈[0,n] 定位，
+/// 拆段、定位、建链、成件**直接复用** <see cref="EntityBreak"/> 的多段线能力——
+/// BREAK 与 TRIM 对同一条多段线的「删掉一段、把剩下两截留下」本就是同一件事，
+/// 只差别在切点是用户点的（BREAK）还是边界交出来的（TRIM）。复用同一套凸度按扫角拆分，
+/// 才不会出现「打断出来的弧段是对的、修剪出来的弧段凸度不对」这种分叉。
 ///
 /// 边界一侧做了折线化近似（圆/圆弧 48 等分、椭圆 96 等分、多段线按弦）：求交要覆盖全部边界，
 /// 复用 SnapEngine 的「只保留光标附近段」那套过滤在这里不适用，只能自己离散。
@@ -21,7 +24,7 @@ namespace DwgParser.WinForms;
 /// 一条边界线段穿过圆时会命中两侧、得到两个交点，必须一起收（只收第一个会把圆误判成
 /// 「无区间可删」——自检用例抓到了这个缺陷）。
 /// </summary>
-internal static class EntityTrim
+internal static partial class EntityTrim
 {
     private const double Eps = 1e-9;
 
@@ -33,7 +36,8 @@ internal static class EntityTrim
 
     /// <summary>可修剪的目标族。射线/构造线没有端点，修剪无意义，直接排除。</summary>
     public static bool CanTrim(DwgEntity entity) => entity.Kind is
-        DwgEntityType.Line or DwgEntityType.Circle or DwgEntityType.Arc;
+        DwgEntityType.Line or DwgEntityType.Circle or DwgEntityType.Arc
+        or DwgEntityType.LwPolyline or DwgEntityType.Polyline2D;
 
     /// <summary>边界实体能否参与求交（不能的静默跳过，不影响其它边界）。</summary>
     public static bool CanBeBoundary(DwgEntity entity) => entity.Kind is
@@ -55,9 +59,12 @@ internal static class EntityTrim
 
         if (!CanTrim(target))
         {
-            reason = "修剪仅支持直线、圆、圆弧";
+            reason = "修剪仅支持直线、圆、圆弧、多段线";
             return false;
         }
+
+        if (target.Kind is DwgEntityType.LwPolyline or DwgEntityType.Polyline2D)
+            return TryTrimPolyline(target, pick, boundaries, out pieces, out reason);
 
         var cuts = new List<double>();
         CollectCutParameters(target, boundaries, cuts);
