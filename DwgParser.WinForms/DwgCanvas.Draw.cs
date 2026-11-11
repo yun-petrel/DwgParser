@@ -1,0 +1,246 @@
+// AI生成
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using DwgParser.Core.Objects;
+
+namespace DwgParser.WinForms;
+
+internal enum DrawKind { Line, Circle, Arc }
+
+/// <summary>
+/// 三点弧的几何解算。绘图与拖动预览共用同一套解算，避免"预览画出来的弧"与"落点建出来的弧"不一致。
+/// </summary>
+internal static class ArcMath
+{
+    internal readonly record struct Arc3(double Cx, double Cy, double Radius, double StartAngle, double EndAngle);
+
+    /// <summary>
+    /// 三点定圆（两条垂直平分线求交），并按 CCW 从起点经中点走到终点。
+    /// DWG 的弧一律逆时针存储，若中点落在反向路径上就把起止角互换。
+    /// 三点共线（分母趋零）返回 null——没有唯一圆。
+    /// </summary>
+    public static Arc3? TrySolve(Vec2 p0, Vec2 p1, Vec2 p2)
+    {
+        double ax = p0.X, ay = p0.Y, bx = p1.X, by = p1.Y, cx = p2.X, cy = p2.Y;
+        double d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+        if (Math.Abs(d) < 1e-9) return null;
+
+        double a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+        double ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+        double uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+        double r = Math.Sqrt((ax - ux) * (ax - ux) + (ay - uy) * (ay - uy));
+        if (!double.IsFinite(r) || r <= 0) return null;
+
+        double a0 = Math.Atan2(p0.Y - uy, p0.X - ux);
+        double am = Math.Atan2(p1.Y - uy, p1.X - ux);
+        double ae = Math.Atan2(p2.Y - uy, p2.X - ux);
+
+        if (Norm(am - a0) > Norm(ae - a0)) (a0, ae) = (ae, a0); // 中点不在正向路径上 → 反向取弧
+
+        double start = Norm(a0);
+        double end = Norm(ae);
+        if (end <= start) end += Math.PI * 2;
+        return new Arc3(ux, uy, r, start, end);
+    }
+
+    private static double Norm(double a)
+    {
+        const double t = Math.PI * 2;
+        a %= t;
+        return a < 0 ? a + t : a;
+    }
+}
+
+/// <summary>
+/// 画布上的绘图交互（LINE / CIRCLE / ARC）。取点 → 预览 → 落点抛 <see cref="DrawCompleted"/>，
+/// 由主窗体构造实体、入场景、入撤销栈——画布不持有"当前图层"之类的图纸状态，只管取点。
+///
+/// LINE 与另外两种的差别：画完一段不退出，把终点当作下一段起点继续（AutoCAD 行为），
+/// Enter / Esc / 右键才结束；CIRCLE、ARC 一次成型即退出。
+/// </summary>
+internal sealed partial class DwgCanvas
+{
+    private DrawKind? _drawKind;
+    private readonly List<Vec2> _drawPoints = new();
+    private Vec2? _drawCursor;
+    private SnapHit? _drawSnap;
+
+    /// <summary>一次取点完成后抛出（模式、点列），由主窗体建实体。</summary>
+    public event Action<DrawKind, IReadOnlyList<Vec2>>? DrawCompleted;
+
+    /// <summary>Esc/Enter 退出绘制模式时抛出。</summary>
+    public event Action<DrawKind>? DrawCancelled;
+
+    public bool DrawActive => _drawKind is not null;
+
+    public DrawKind? ActiveDrawKind => _drawKind;
+
+    public void BeginDraw(DrawKind kind)
+    {
+        _drawKind = kind;
+        _drawPoints.Clear();
+        _drawCursor = null;
+        _drawSnap = null;
+        ApplyCanvasCursor();
+        Invalidate();
+    }
+
+    /// <summary>无条件退出绘制模式（换图、改走其它命令时用，不抛事件）。</summary>
+    public void EndDraw()
+    {
+        if (_drawKind is null) return;
+        _drawKind = null;
+        _drawPoints.Clear();
+        _drawCursor = null;
+        _drawSnap = null;
+        ApplyCanvasCursor();
+        Invalidate();
+    }
+
+    private int DrawPointsNeeded => _drawKind switch
+    {
+        DrawKind.Line or DrawKind.Circle => 2,
+        DrawKind.Arc => 3,
+        _ => 0
+    };
+
+    /// <summary>左键取点。返回 true 表示本次按下已由绘制模式消费。</summary>
+    private bool DrawHandleMouseDown(MouseEventArgs e)
+    {
+        if (_drawKind is not { } kind || e.Button != MouseButtons.Left || _scene == null) return false;
+
+        Vec2? pick = _drawSnap?.Point ?? WorldPoint(e.X, e.Y);
+        if (pick is not { } p) return false;
+
+        _drawPoints.Add(p);
+
+        if (_drawPoints.Count < DrawPointsNeeded)
+        {
+            Invalidate();
+            return true;
+        }
+
+        if (kind == DrawKind.Line)
+        {
+            var seg = new Vec2[] { _drawPoints[0], _drawPoints[1] };
+            _drawPoints.Clear();
+            _drawPoints.Add(seg[1]); // 连续画：上一段终点就是下一段起点
+            _drawSnap = null;
+            DrawCompleted?.Invoke(kind, seg);
+            Invalidate();
+            return true;
+        }
+
+        var all = _drawPoints.ToArray();
+        _drawKind = null; // 圆/弧一次成型，落点即退出
+        _drawPoints.Clear();
+        _drawSnap = null;
+        ApplyCanvasCursor();
+        DrawCompleted?.Invoke(kind, all);
+        Invalidate();
+        return true;
+    }
+
+    private void DrawHandleMouseMove(MouseEventArgs e)
+    {
+        if (_drawKind is null) return;
+
+        Vec2? world = WorldPoint(e.X, e.Y);
+        _drawSnap = null;
+        if (_snapEnabled && _scene != null && world is { } w)
+        {
+            double tol = SnapPixelTolerance / Math.Max(_view.Scale, 1e-9);
+            Vec2? reference = _drawPoints.Count > 0 ? _drawPoints[^1] : null;
+            _drawSnap = SnapEngine.Find(_scene, w.X, w.Y, tol, reference);
+        }
+
+        _drawCursor = _drawSnap?.Point ?? world;
+        if (_drawKind is not null) Invalidate();
+    }
+
+    /// <summary>Esc：退出绘制模式，已画的段保留（与 AutoCAD 一致）。</summary>
+    private bool DrawHandleEscape()
+    {
+        if (_drawKind is not { } kind) return false;
+        EndDraw();
+        DrawCancelled?.Invoke(kind);
+        return true;
+    }
+
+    /// <summary>Enter / 右键：结束当前绘制模式（LINE 连续段收尾）。</summary>
+    private bool DrawHandleFinish()
+    {
+        if (_drawKind is not { } kind) return false;
+        EndDraw();
+        DrawCancelled?.Invoke(kind);
+        return true;
+    }
+
+    private void DrawDrawOverlay(Graphics g)
+    {
+        if (_drawKind is not { } kind) return;
+
+        foreach (var p in _drawPoints)
+        {
+            var s = ScreenOf(p);
+            DrawPointMarker(g, s.X, s.Y);
+        }
+
+        if (_drawCursor is not { } cur) return;
+        var cs = ScreenOf(cur);
+
+        using var pen = new Pen(Color.FromArgb(210, 150, 210, 255), 1f) { DashStyle = DashStyle.Dash };
+
+        switch (kind)
+        {
+            case DrawKind.Line:
+                if (_drawPoints.Count == 0) break;
+                g.DrawLine(pen, ScreenOf(_drawPoints[^1]), cs);
+                DrawLabel(g, cs.X + 10, cs.Y - 24, LengthLabel(Distance(_drawPoints[^1], cur)));
+                break;
+
+            case DrawKind.Circle:
+            {
+                if (_drawPoints.Count == 0) break;
+                var c = ScreenOf(_drawPoints[0]);
+                double rWorld = Distance(_drawPoints[0], cur);
+                float rPx = (float)(rWorld * _view.Scale);
+                if (rPx > 0.5f)
+                    g.DrawEllipse(pen, c.X - rPx, c.Y - rPx, rPx * 2, rPx * 2);
+                g.DrawLine(pen, c, cs);
+                DrawLabel(g, cs.X + 10, cs.Y - 24, "R = " + LengthLabel(rWorld));
+                break;
+            }
+
+            case DrawKind.Arc:
+                if (_drawPoints.Count == 1)
+                {
+                    g.DrawLine(pen, ScreenOf(_drawPoints[0]), cs);
+                }
+                else if (_drawPoints.Count == 2 && ArcMath.TrySolve(_drawPoints[0], _drawPoints[1], cur) is { } arc)
+                {
+                    // 用折线画预览：省掉 GDI 弧的角度/方向换算，世界坐标直接投影，方向天然正确
+                    const int steps = 36;
+                    Point prev = default;
+                    for (int i = 0; i <= steps; i++)
+                    {
+                        double a = arc.StartAngle + (arc.EndAngle - arc.StartAngle) * i / steps;
+                        var wp = new Vec2(arc.Cx + arc.Radius * Math.Cos(a), arc.Cy + arc.Radius * Math.Sin(a));
+                        var sp = ScreenOf(wp);
+                        if (i > 0) g.DrawLine(pen, prev, sp);
+                        prev = sp;
+                    }
+                }
+                break;
+        }
+    }
+
+    private static double Distance(Vec2 a, Vec2 b)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static string LengthLabel(double value)
+        => string.Format(CultureInfo.InvariantCulture, "{0:0.###}", value);
+}

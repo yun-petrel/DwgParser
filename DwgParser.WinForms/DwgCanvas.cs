@@ -264,6 +264,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMeasureOverlay(g);
         DrawMoveOverlay(g);
         DrawGripOverlay(g);
+        DrawDrawOverlay(g);
         DrawCrosshair(g);
     }
 
@@ -296,6 +297,7 @@ internal sealed partial class DwgCanvas : Control
         if (!_mouseInside) { ApplyCanvasCursor(); return; }
         if (_dragging) { Cursor = Cursors.SizeAll; return; }
         if (_gripDragging) { Cursor = Cursors.SizeAll; return; }
+        if (_drawKind is not null) { Cursor = Cursors.Cross; return; }
         if (_marqueeActive) { Cursor = Cursors.Cross; return; }
         if (_moveActive) { Cursor = Cursors.Cross; return; }
         Cursor = _crosshair ? Cursors.Cross : Cursors.Default;
@@ -457,6 +459,7 @@ internal sealed partial class DwgCanvas : Control
 
         if (e.Button == MouseButtons.Left)
         {
+            if (DrawHandleMouseDown(e)) return;
             if (GripHandleMouseDown(e)) return;
             if (MoveHandleMouseDown(e)) return;
             if (MeasureHandleMouseDown(e)) return;
@@ -472,10 +475,12 @@ internal sealed partial class DwgCanvas : Control
         base.OnMouseMove(e);
 
         _mousePos = e.Location;
+        DrawHandleMouseMove(e);
         GripHandleMouseMove(e);
         MoveHandleMouseMove(e);
         MeasureHandleMouseMove(e);
-        if ((_crosshair || _measureActive || _moveActive || _gripDragging) && _mouseInside) Invalidate();
+        if ((_crosshair || _measureActive || _moveActive || _gripDragging || _drawKind is not null)
+            && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -531,6 +536,8 @@ internal sealed partial class DwgCanvas : Control
             ApplyCanvasCursor();
             return;
         }
+
+        if (e.Button == MouseButtons.Right && DrawHandleFinish()) return;
 
         if (e.Button != MouseButtons.Left) return;
 
@@ -590,8 +597,11 @@ internal sealed partial class DwgCanvas : Control
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Enter && DrawHandleFinish()) return true;
+
         if (keyData == Keys.Escape)
         {
+            if (DrawHandleEscape()) return true;
             if (GripHandleEscape()) return true;
             if (MoveHandleEscape()) return true;
             if (MeasureHandleEscape()) return true;

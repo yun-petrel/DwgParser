@@ -314,7 +314,9 @@ internal sealed partial class MainForm
             // 副本先克隆再平移；落位索引取「当前末尾 + 序号」，撤销按降序移除即回到原状
             int baseIndex = _scene.AllEntities.Count;
             var created = new List<DwgEntity>(targets.Count);
-            var copyUnit = new CopyEditUnit(dx, dy);
+            string copyLabel = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "复制（ΔX = {0:0.###}, ΔY = {1:0.###}）", dx, dy);
+            var copyUnit = new AppendEditUnit(copyLabel);
             for (int i = 0; i < targets.Count; i++)
             {
                 var clone = targets[i].Clone();

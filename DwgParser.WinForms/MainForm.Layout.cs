@@ -175,6 +175,11 @@ internal sealed partial class MainForm
         edit.DropDownItems.Add(copy);
         edit.DropDownItems.Add(erase);
 
+        var draw = new ToolStripMenuItem("绘图(&D)");
+        draw.DropDownItems.Add(Item("直线", Keys.None, (_, _) => BeginDraw(DrawKind.Line)));
+        draw.DropDownItems.Add(Item("圆", Keys.None, (_, _) => BeginDraw(DrawKind.Circle)));
+        draw.DropDownItems.Add(Item("圆弧（三点）", Keys.None, (_, _) => BeginDraw(DrawKind.Arc)));
+
         var view = new ToolStripMenuItem("视图(&V)");
         view.DropDownItems.Add(Item("适应窗口", Keys.Control | Keys.D0, (_, _) => _canvas.FitToDrawing()));
         view.DropDownItems.Add(Item("放大", Keys.Control | Keys.Oemplus, (_, _) => _canvas.ZoomBy(1.25)));

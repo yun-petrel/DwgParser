@@ -81,11 +81,7 @@ internal sealed partial class MainForm : Form
     private void WireEvents()
     {
         _canvas.SelectionChanged += (_, _) => OnSelectionChanged();
-        _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
-        _canvas.MoveRequested += CompleteTransform;
-        _canvas.MoveCancelled += CancelTransform;
-        _canvas.GripRequested += OnGripCommitted;
-        _canvas.GripCancelled += OnGripCancelled;
+        WireCanvasEditEvents();
         _canvas.CursorMoved += OnCursorMoved;
         _canvas.ViewChanged += (_, _) => _statusView.Text = _canvas.View.Describe();
 
