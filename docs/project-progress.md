@@ -170,8 +170,11 @@ Autodesk/ZWCAD 用户的操作习惯逐项落地：图层语义（开关/冻结/
   一次圆角 = 两条直线改端点 + 新增一段弧，用 `CompositeEditUnit` 合成单个撤销步；
   端点改写复用倒角引入的 `LineEndpointEditUnit`，新增弧走 `AppendEditUnit`。弧沿用第一条直线的
   图层与颜色（构件延续，不跳当前图层）。默认半径取两线包围盒短边 10%。
-  验证：dotnet build 0 警告 0 错误；G7 566/566 PASS；EntityFillet.cs 128 行、FilletDialog.cs 82 行、
-  MainForm.Fillet.cs 107 行。
+  半径填 **0** 即「角接」：不生成弧，两条直线各自延伸到交点。这是 AutoCAD 里 FILLET R=0 的常见用法
+  （角接比 TRIM+EXTEND 两步省事），几何上是半径趋近 0 时切点的极限，直接取交点、不走 tan(θ/2)
+  以避免数值放大；这条路径只用 `LineEndpointEditUnit` 一个单元，不新增实体。
+  验证：dotnet build 0 警告 0 错误；G7 566/566 PASS；EntityFillet.cs 174 行、FilletDialog.cs 82 行、
+  MainForm.Fillet.cs 139 行。
 
 ## 未解决项
 

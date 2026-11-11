@@ -118,6 +118,52 @@ internal static class EntityFillet
         return true;
     }
 
+    /// <summary>
+    /// 半径为 0 的「角接」：不生成弧，两条直线各自延伸到交点。
+    /// AutoCAD 里 FILLET R=0 是最常用的角接手段（比 TRIM+EXTEND 两步省事），
+    /// 几何上就是半径趋近 0 时切点的极限——直接取交点，避免走 tan(θ/2) 的数值放大。
+    /// </summary>
+    public static bool TryCorner(
+        DwgEntity lineA, DwgEntity lineB,
+        out (Vec2 Start, Vec2 End) newA,
+        out (Vec2 Start, Vec2 End) newB,
+        out string reason)
+    {
+        newA = default;
+        newB = default;
+        reason = string.Empty;
+
+        if (!CanFillet(lineA, lineB))
+        {
+            reason = "角接仅支持两条不同直线";
+            return false;
+        }
+        if (!EntityChamfer.TryIntersectLines(lineA, lineB, out var p))
+        {
+            reason = "两条直线平行或重合，没有可角接的交点";
+            return false;
+        }
+
+        var (u1, keep1) = EntityChamfer.OuterDirection(lineA, p);
+        var (u2, keep2) = EntityChamfer.OuterDirection(lineB, p);
+        if (u1 is null || u2 is null)
+        {
+            reason = "直线长度退化，无法确定角接方向";
+            return false;
+        }
+
+        // 近端直接落到交点：保留端不变，两条线在 P 汇合
+        if (EntityChamfer.Distance(keep1, p) < 1e-12 || EntityChamfer.Distance(keep2, p) < 1e-12)
+        {
+            reason = "交点在直线端点上，角接无意义";
+            return false;
+        }
+
+        newA = (keep1, p);
+        newB = (keep2, p);
+        return true;
+    }
+
     /// <summary>归一到 [0, 2π)，用于判断逆时针扫角是否超过半圈。</summary>
     private static double NormalizeAngle(double a)
     {

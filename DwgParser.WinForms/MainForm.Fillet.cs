@@ -57,6 +57,38 @@ internal sealed partial class MainForm
         }
 
         double radius = dlg.Radius;
+
+        // 半径 0 = 角接：两线延伸到交点、不生成弧（AutoCAD 的 FILLET R=0 用法）
+        if (radius < 1e-9)
+        {
+            if (!EntityFillet.TryCorner(lines[0], lines[1], out var cornerA, out var cornerB, out string cornerReason))
+            {
+                _statusCursor.Text = $"{cmd}：{cornerReason}";
+                return;
+            }
+
+            var cornerUnit = new LineEndpointEditUnit();
+            if (!cornerUnit.Record(lines[0], lines[0].Start, lines[0].End, cornerA.Start, cornerA.End)
+                || !cornerUnit.Record(lines[1], lines[1].Start, lines[1].End, cornerB.Start, cornerB.End))
+            {
+                _statusCursor.Text = $"{cmd}：端点改写失败（对象可能已不在场景中）";
+                return;
+            }
+
+            cornerUnit.Apply(_scene, undo: false);
+            _editHistory.Push(cornerUnit);
+
+            _canvas.SelectEntities(new List<DwgEntity> { lines[0], lines[1] }, false);
+            foreach (var e in cornerUnit.Affected) UpdateListRow(e); // 端点改写不是结构变更，逐行刷即可
+            _canvas.InvalidateRender();
+            RefreshProperties();
+            RefreshStatus();
+            UpdateEditMenuState();
+
+            _statusCursor.Text = $"{cmd}：已角接两条直线（R=0，Ctrl+Z 可撤销）";
+            return;
+        }
+
         if (!EntityFillet.TryFillet(lines[0], lines[1], radius,
                 out var newA, out var newB, out var arcData, out string reason))
         {

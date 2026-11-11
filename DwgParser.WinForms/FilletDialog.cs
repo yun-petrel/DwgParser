@@ -24,11 +24,11 @@ internal sealed class FilletDialog : Form
 
         _radius = new NumericUpDown
         {
-            Minimum = 0.001m,
+            Minimum = 0m,
             Maximum = 1_000_000m,
             DecimalPlaces = 3,
             Increment = 1m,
-            Value = (decimal)Math.Clamp(radius, 0.001, 1_000_000),
+            Value = (decimal)Math.Clamp(radius, 0, 1_000_000),
             Dock = DockStyle.Fill,
             TextAlign = HorizontalAlignment.Right
         };
@@ -55,7 +55,8 @@ internal sealed class FilletDialog : Form
 
         var hint = new Label
         {
-            Text = "两条直线各保留远端、近端截到切点；半径大于线段长度时会自动延长。",
+            Text = "两条直线各保留远端、近端截到切点；半径大于线段长度时会自动延长。\r\n"
+                 + "输入 0 表示不生成弧，只把两条线延伸到交点（角接）。",
             Dock = DockStyle.Fill,
             ForeColor = SystemColors.GrayText,
             AutoSize = false
