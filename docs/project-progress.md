@@ -70,6 +70,8 @@ G12 610/610、G8 已知坏挂 0 项、G11 渲染哈希=基线）。
   **窗内夹点跟着走、窗外留住**，与 MOVE 的整条搬走分道；关键点复用 `EntityGrip` 夹点定义与写回，
   穿过窗口但无窗内夹点的按整体移动（真实相交判定，不用包围盒）；夹点位移 + 整体平移用
   `CompositeEditUnit` 合成一步撤销；画布独立分片 `DwgCanvas.Stretch.cs`。
+- **属性改值撤销（2026-11-12）**：改值成功即入 `PropertyEditUnit`；撤销＝旧显示文本喂回同一行 Apply，
+  多选靠合并行留的子行逐实体写回各旧值。
 
 ## 未解决项
 
@@ -77,12 +79,11 @@ G12 610/610、G8 已知坏挂 0 项、G11 渲染哈希=基线）。
 2. **MgF2→AC1015 HATCH 17C9A 源侧缺陷**：polyline path bulge BD 消费位偏移，同版本 reload
    亦报错，测试断言已放宽为 `after.Errors <= before.Errors`。
 3. **跨 R2007 边界的渐变名集中字符串流**：逻辑层已验，缺真实 DWG 复核。
-4. **前端编辑仍不写回 DWG**：属性编辑、图层语义、ERASE、MOVE、COPY、ROTATE、SCALE、夹点拉伸、
-   绘制、阵列、偏移、镜像、倒角/圆角、合并、打断、修剪、延伸、拉伸都已闭环，但全部只在本会话生效；
+4. **前端编辑仍不写回 DWG**：属性编辑、图层语义、ERASE/MOVE/COPY/ROTATE/SCALE、夹点、绘制、
+   阵列、偏移、镜像、倒角/圆角、合并、打断、修剪/延伸/拉伸均已闭环，但只在本会话生效；
    求值走了 Core 的写侧补丁通道后发现前端改动既未登记到 `WriteSideEdits`、新对象也沿用源句柄，
    因此**不能**直接复用 `DwgConverter.Save` 落盘（会静默写出旧内容）。
    仍缺：标注、样条偏移、含弧段的圆角/倒角、含弧段的合并（JOIN）、
    EXTEND 的「延伸后绕成整圈」的外扩；
    拉伸（STRETCH）走夹点定义，样条/Hatch/标注等无夹点族不参与。
-   现状判定、十步打通路径与解冻条件见 `docs/decisions/ADR-001-frontend-edits-writeback.md`；
-   `dwginfo <图> --writeback-probe` 可复跑句柄空间与实体分布画像（只读）。
+   现状与解冻路径见 `docs/decisions/ADR-001-frontend-edits-writeback.md`（`--writeback-probe` 复跑画像）。

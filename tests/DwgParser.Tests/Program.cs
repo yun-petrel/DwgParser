@@ -639,6 +639,9 @@ Ok(DwgParser.WinForms.EntityExtend.TryExtend(exArcPl, exArcPick, new List<DwgEnt
 
 Console.WriteLine("== 多选批量属性（EntityInspector.MergeMulti） ==");
 int mv1 = 1, mv2 = 7;
+// 产品约定是「Apply 返回 null = 改值成功」，测试里必须照用（空串会被当成错误信息）；
+// 本文件没开 nullable 上下文，声明 string? 会触发 CS8632，所以只为这两行抑制告警。
+#pragma warning disable CS8632
 System.Func<string, string?> setColor1 = t =>
 {
     if (!int.TryParse(t, System.Globalization.NumberStyles.Integer,
@@ -653,6 +656,7 @@ System.Func<string, string?> setColor2 = t =>
     mv2 = v;
     return null;
 };
+#pragma warning restore CS8632
 var mt1 = new List<DwgParser.WinForms.PropRow>
 {
     new() { Name = "颜色索引", Value = "1", Kind = DwgParser.WinForms.PropKind.Integer, Apply = setColor1 },
@@ -695,6 +699,74 @@ var mergedBad = DwgParser.WinForms.EntityInspector.MergeMulti(
     new List<IReadOnlyList<DwgParser.WinForms.PropRow>> { mt1, mtBad });
 Ok(mergedBad[0].Apply!("9") == "颜色索引应在 0-256",
    "多选合并：任一实体解析失败即整批报错，不静默半成功");
+
+Console.WriteLine("== 属性改值撤销（PropertyEditUnit） ==");
+// 单实体：Read 与 Value 走同一份格式化，撤销就是把旧文本喂回同一行的 Apply
+int pv = 1;
+string PRead() => pv.ToString(System.Globalization.CultureInfo.InvariantCulture);
+var pRow = new DwgParser.WinForms.PropRow
+{
+    Name = "颜色索引",
+    Value = PRead(),
+    Kind = DwgParser.WinForms.PropKind.Integer,
+    Read = PRead,
+    Apply = t =>
+    {
+        if (!int.TryParse(t, System.Globalization.NumberStyles.Integer,
+                          System.Globalization.CultureInfo.InvariantCulture, out int v)) return "非法整数";
+        pv = v;
+        return "";
+    }
+};
+// 只测文本回写（RestoreTexts），不构造 DwgScene：场景是私有构造，只能从文件加载
+var pUnit = new DwgParser.WinForms.PropertyEditUnit("颜色索引",
+    System.Array.Empty<DwgParser.Core.Objects.DwgEntity>(), "5");
+pUnit.Record(pRow, pRow.Read!());
+pRow.Apply!.Invoke("5");
+Ok(pv == 5, "属性改值：Apply 后字段取到新值");
+pUnit.RestoreTexts(undo: true);
+Ok(pv == 1, "属性改值：撤销把字段写回旧值");
+pUnit.RestoreTexts(undo: false);
+Ok(pv == 5, "属性改值：重做把字段写回新值");
+
+// 多选：合并行必须把子行原样留出来，撤销才能逐实体写回各自旧值
+mv1 = 1;
+mv2 = 7;
+DwgParser.WinForms.PropRow C1() => new()
+{
+    Name = "颜色索引",
+    Value = mv1.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    Kind = DwgParser.WinForms.PropKind.Integer,
+    Read = () => mv1.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    Apply = setColor1
+};
+DwgParser.WinForms.PropRow C2() => new()
+{
+    Name = "颜色索引",
+    Value = mv2.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    Kind = DwgParser.WinForms.PropKind.Integer,
+    Read = () => mv2.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    Apply = setColor2
+};
+var mergedR = DwgParser.WinForms.EntityInspector.MergeMulti(
+    new List<IReadOnlyList<DwgParser.WinForms.PropRow>>
+    {
+        new List<DwgParser.WinForms.PropRow> { C1() },
+        new List<DwgParser.WinForms.PropRow> { C2() }
+    });
+Ok(mergedR[0].Parts is { Count: 2 }, "多选合并行把每实体的子行原样带出");
+var mOld = new List<string>();
+foreach (var part in mergedR[0].Parts!) mOld.Add(part.Read!());
+Ok(mOld[0] == "1" && mOld[1] == "7", "多选子行各自读回自己的旧值");
+mergedR[0].Apply!.Invoke("3");
+Ok(mv1 == 3 && mv2 == 3, "多选改值：一次输入批量落到每个实体");
+var mUnit = new DwgParser.WinForms.PropertyEditUnit("颜色索引",
+    System.Array.Empty<DwgParser.Core.Objects.DwgEntity>(), "3");
+for (int i = 0; i < mOld.Count; i++) mUnit.Record(mergedR[0].Parts![i], mOld[i]);
+mUnit.RestoreTexts(undo: true);
+Ok(mv1 == 1 && mv2 == 7, "多选撤销：逐实体写回各自旧值，不是统一写一个值");
+mUnit.RestoreTexts(undo: false);
+Ok(mv1 == 3 && mv2 == 3, "多选重做：逐实体写回新值");
 
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")

@@ -176,6 +176,20 @@ internal sealed partial class MainForm
             return;
         }
 
+        // 改值前先把旧显示值拍下来。行的 Read 与 Value 走同一份格式化，撤销时把旧文本
+        // 喂回同一行的 Apply 就能精确复原；多选必须逐子行各拍各的——合并行只有一个输入口，
+        // 值不一致时它连「旧值」都表达不出来。
+        var oldTexts = new List<(PropRow Part, string Text)>();
+        if (row.Parts is { Count: > 0 } parts)
+        {
+            foreach (var part in parts)
+                if (part.Read is { } readPart) oldTexts.Add((part, readPart()));
+        }
+        else if (row.Read is { } read)
+        {
+            oldTexts.Add((row, read()));
+        }
+
         string? error;
         try
         {
@@ -190,6 +204,15 @@ internal sealed partial class MainForm
         {
             MessageBox.Show(this, $"「{row.Name}」改值失败：\n{error}", "无效输入",
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        // 只有真正写成功才入栈：失败时有些行可能已经改了一半（多选逐实体 Apply），
+        // 但那种情况本来就不该假装可撤销——回溯到「改之前」才是用户按 Ctrl+Z 的预期。
+        if (error == null && oldTexts.Count > 0)
+        {
+            var unit = new PropertyEditUnit(row.Name, targets, text);
+            foreach (var (part, old) in oldTexts) unit.Record(part, old);
+            _editHistory.Push(unit);
         }
 
         RefreshProperties();

@@ -24,6 +24,20 @@ internal sealed class PropRow
 
     public Func<string, string?>? Apply { get; init; }
 
+    /// <summary>
+    /// 取当前显示值（属性改值登记撤销用）。与 <see cref="Value"/> 走同一份格式化，
+    /// 所以「把旧文本再 Apply 一次」就等于把字段改回旧值——不必为每个字段另写一套反函数。
+    /// 只读行不给：它们本来就改不动，撤销栈里不该出现。
+    /// </summary>
+    public Func<string>? Read { get; init; }
+
+    /// <summary>
+    /// 多选合并行拆出来的原始子行（每个实体一份，顺序与参与批量编辑的实体一致）。
+    /// 撤销要逐实体写回**各自**的旧值，而合并行的 Apply 只会把同一个输入分发给全部实体，
+    /// 所以必须留着子行：撤销时对第 i 个子行写第 i 个旧文本。
+    /// </summary>
+    public IReadOnlyList<PropRow>? Parts { get; init; }
+
     public bool IsReadOnly => Kind == PropKind.ReadOnly || Apply is null;
 }
 
@@ -50,6 +64,7 @@ internal static class EntityInspector
             Value = scene.LayerNameOf(e.LayerHandle),
             Kind = PropKind.Choice,
             Choices = layerNames,
+            Read = () => scene.LayerNameOf(e.LayerHandle),
             Apply = text =>
             {
                 var layer = scene.Layers.FirstOrDefault(l =>
@@ -206,6 +221,10 @@ internal static class EntityInspector
                 Value = row.Value,
                 Kind = row.Kind,
                 Choices = row.Choices,
+                // 包裹层只多加一次异常兜底与边界刷新，撤销要用到的 Read/Parts 必须原样透传，
+                // 否则外层行看起来可编辑、撤销栈却拿不到旧值。
+                Read = row.Read,
+                Parts = row.Parts,
                 Apply = text =>
                 {
                     try
@@ -273,6 +292,9 @@ internal static class EntityInspector
                 Value = value,
                 Kind = first.Kind,
                 Choices = first.Choices,
+                // 合并行本身没有单一旧值（值不一致时更是「（多个值）」），
+                // 撤销只能靠子行逐实体取旧值，所以 picked 原样留给撤销栈。
+                Parts = picked,
                 Apply = text =>
                 {
                     foreach (var row in picked)
@@ -339,56 +361,83 @@ internal static class EntityInspector
 
     private static PropRow Ro(string name, string value) => new() { Name = name, Value = value };
 
-    private static PropRow Num(string name, Func<double> get, Action<double> set) => new()
+    // 每个可写工厂都同时给出 Read：显示值与旧值走同一份格式化，
+    // 撤销时把旧文本喂回 Apply 就能精确复原，不需要为每种字段再写一条反向赋值路径。
+    private static PropRow Num(string name, Func<double> get, Action<double> set)
     {
-        Name = name,
-        Value = get().ToString("0.######", CultureInfo.InvariantCulture),
-        Kind = PropKind.Number,
-        Apply = text => ParseDouble(text, out double v) ?? Run(() => set(v))
-    };
-
-    private static PropRow Angle(string name, Func<double> get, Action<double> set) => new()
-    {
-        Name = name + "（度）",
-        Value = (get() * RadToDeg).ToString("0.######", CultureInfo.InvariantCulture),
-        Kind = PropKind.Number,
-        Apply = text => ParseDouble(text, out double deg) ?? Run(() => set(deg * DegToRad))
-    };
-
-    private static PropRow Int(string name, Func<int> get, Action<int> set) => new()
-    {
-        Name = name,
-        Value = get().ToString(CultureInfo.InvariantCulture),
-        Kind = PropKind.Integer,
-        Apply = text =>
+        string Read() => get().ToString("0.######", CultureInfo.InvariantCulture);
+        return new()
         {
-            if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
-                return "不是合法整数";
-            return Run(() => set(v));
-        }
-    };
+            Name = name,
+            Value = Read(),
+            Kind = PropKind.Number,
+            Read = Read,
+            Apply = text => ParseDouble(text, out double v) ?? Run(() => set(v))
+        };
+    }
 
-    private static PropRow TextRow(string name, Func<string> get, Action<string> set) => new()
+    private static PropRow Angle(string name, Func<double> get, Action<double> set)
     {
-        Name = name,
-        Value = get() ?? "",
-        Kind = PropKind.Text,
-        Apply = text => Run(() => set(text))
-    };
-
-    private static PropRow Bool(string name, Func<bool> get, Action<bool> set) => new()
-    {
-        Name = name,
-        Value = get() ? "是" : "否",
-        Kind = PropKind.Boolean,
-        Choices = new[] { "是", "否" },
-        Apply = text => text.Trim() switch
+        string Read() => (get() * RadToDeg).ToString("0.######", CultureInfo.InvariantCulture);
+        return new()
         {
-            "是" or "True" or "true" or "1" => Run(() => set(true)),
-            "否" or "False" or "false" or "0" => Run(() => set(false)),
-            _ => "请填「是」或「否」"
-        }
-    };
+            Name = name + "（度）",
+            Value = Read(),
+            Kind = PropKind.Number,
+            Read = Read,
+            Apply = text => ParseDouble(text, out double deg) ?? Run(() => set(deg * DegToRad))
+        };
+    }
+
+    private static PropRow Int(string name, Func<int> get, Action<int> set)
+    {
+        string Read() => get().ToString(CultureInfo.InvariantCulture);
+        return new()
+        {
+            Name = name,
+            Value = Read(),
+            Kind = PropKind.Integer,
+            Read = Read,
+            Apply = text =>
+            {
+                if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+                    return "不是合法整数";
+                return Run(() => set(v));
+            }
+        };
+    }
+
+    private static PropRow TextRow(string name, Func<string> get, Action<string> set)
+    {
+        string Read() => get() ?? "";
+        return new()
+        {
+            Name = name,
+            Value = Read(),
+            Kind = PropKind.Text,
+            Read = Read,
+            Apply = text => Run(() => set(text))
+        };
+    }
+
+    private static PropRow Bool(string name, Func<bool> get, Action<bool> set)
+    {
+        string Read() => get() ? "是" : "否";
+        return new()
+        {
+            Name = name,
+            Value = Read(),
+            Kind = PropKind.Boolean,
+            Choices = new[] { "是", "否" },
+            Read = Read,
+            Apply = text => text.Trim() switch
+            {
+                "是" or "True" or "true" or "1" => Run(() => set(true)),
+                "否" or "False" or "false" or "0" => Run(() => set(false)),
+                _ => "请填「是」或「否」"
+            }
+        };
+    }
 
     private static string? ParseDouble(string text, out double value)
     {
