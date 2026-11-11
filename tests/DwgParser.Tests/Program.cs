@@ -1,3 +1,4 @@
+// AI生成
 using System.Reflection;
 using DwgParser.Core;
 using DwgParser.Core.Objects;
@@ -265,6 +266,48 @@ var hp2 = new DwgEntity { Handle = 5, Kind = DwgEntityType.LwPolyline, Points = 
 Ok(DwgParser.WinForms.EntityHitTest.DistanceTo(hp2, 10, 5) == 0, "LwPolyline 边上 0");
 var hq = new DwgEntity { Handle = 6, Kind = DwgEntityType.PointSequence, Points = { new Vec2(0, 0), new Vec2(10, 10) } };
 Ok(DwgParser.WinForms.EntityHitTest.DistanceTo(hq, 5, 5) < 1e-9, "PointSequence 段上 0");
+
+Console.WriteLine("== 偏移几何（EntityOffset 含圆弧段多段线） ==");
+// 全直线段回归：边长 10 的正方形向外偏 2，四个角点都应外移 2
+var sq = new DwgEntity { Handle = 20, Kind = DwgEntityType.LwPolyline, Closed = true };
+sq.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10), new Vec2(0, 10) });
+for (int i = 0; i < 4; i++) sq.Bulges.Add(0);
+Ok(DwgParser.WinForms.EntityOffset.CanOffset(sq), "正方形：可偏移");
+var offSq = DwgParser.WinForms.EntityOffset.Offset(sq, new Vec2(-2, -2));
+Ok(offSq is not null, "正方形：返回副本");
+Ok(offSq!.Points.Count == 4, "正方形：闭合仍为 4 顶点");
+Ok(Math.Abs(offSq.Points[0].X + 2) < 1e-9 && Math.Abs(offSq.Points[0].Y + 2) < 1e-9, "正方形：左下角外移到 (-2,-2)");
+
+// 含圆弧段：四条 90 度弧拼成的整圆（圆角矩形的极限形态），每段凸度 tan(45/2)
+var ring = new DwgEntity { Handle = 21, Kind = DwgEntityType.LwPolyline, Closed = true };
+ring.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10), new Vec2(0, 10) });
+double bulge90 = Math.Tan(Math.PI / 8);
+for (int i = 0; i < 4; i++) ring.Bulges.Add(bulge90);
+Ok(DwgParser.WinForms.EntityOffset.CanOffset(ring), "含弧多段线：可偏移");
+double ringR = 10.0 / (2 * Math.Sin(Math.PI / 4));            // 每段 90 度弧的半径
+var throughOnInner = new Vec2(5, 5 - (ringR - 1));             // 落在内偏 1 后的弧上
+var offRing = DwgParser.WinForms.EntityOffset.Offset(ring, throughOnInner);
+Ok(offRing is not null, "含弧多段线：返回副本");
+Ok(offRing!.Points.Count == 4, "含弧多段线：顶点数不变");
+bool radiusOk = true, bulgeOk = true;
+foreach (var pt in offRing.Points)
+{
+    double d = Math.Sqrt((pt.X - 5) * (pt.X - 5) + (pt.Y - 5) * (pt.Y - 5));
+    if (Math.Abs(d - (ringR - 1)) > 1e-6) radiusOk = false;
+}
+foreach (double b in offRing.Bulges)
+    if (Math.Abs(b - bulge90) > 1e-9) bulgeOk = false;
+Ok(radiusOk, "含弧多段线：内偏 1 后每个顶点仍在半径 r-1 的圆上");
+Ok(bulgeOk, "含弧多段线：凸度原样保留（同心偏移扫角不变）");
+Ok(DwgParser.WinForms.EntityOffset.DistanceTo(ring, new Vec2(5, 5)) is { } dt && Math.Abs(dt - ringR) < 1e-6,
+   "含弧多段线：圆心处的预览距离 = 半径");
+
+// 定向失败：重合点会让段数与凸度错位，整条拒绝而不是给半对结果
+var dupPl = new DwgEntity { Handle = 22, Kind = DwgEntityType.LwPolyline };
+dupPl.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(0, 0), new Vec2(10, 0) });
+dupPl.Bulges.Add(0);
+dupPl.Bulges.Add(0);
+Ok(DwgParser.WinForms.EntityOffset.Offset(dupPl, new Vec2(0, 5)) is null, "含重合点：偏移返回 null");
 
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
