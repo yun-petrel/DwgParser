@@ -264,6 +264,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMeasureOverlay(g);
         DrawMoveOverlay(g);
         DrawBreakOverlay(g);
+        DrawTrimOverlay(g);
         DrawRotateOverlay(g);
         DrawScaleOverlay(g);
         DrawOffsetOverlay(g);
@@ -308,6 +309,7 @@ internal sealed partial class DwgCanvas : Control
         if (_rotateActive) { Cursor = Cursors.Cross; return; }
         if (_scaleActive) { Cursor = Cursors.Cross; return; }
         if (_mirrorActive) { Cursor = Cursors.Cross; return; }
+        if (_trimActive) { Cursor = Cursors.Cross; return; }
         Cursor = _crosshair ? Cursors.Cross : Cursors.Default;
     }
 
@@ -471,6 +473,7 @@ internal sealed partial class DwgCanvas : Control
             if (GripHandleMouseDown(e)) return;
             if (MoveHandleMouseDown(e)) return;
             if (BreakHandleMouseDown(e)) return;
+            if (TrimHandleMouseDown(e)) return;
             if (RotateHandleMouseDown(e)) return;
             if (ScaleHandleMouseDown(e)) return;
             if (OffsetHandleMouseDown(e)) return;
@@ -496,9 +499,10 @@ internal sealed partial class DwgCanvas : Control
         ScaleHandleMouseMove(e);
         OffsetHandleMouseMove(e);
         MirrorHandleMouseMove(e);
+        TrimHandleMouseMove(e);
         MeasureHandleMouseMove(e);
         if ((_crosshair || _measureActive || _moveActive || _rotateActive || _scaleActive
-             || _offsetActive || _mirrorActive || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
+             || _offsetActive || _mirrorActive || _trimActive || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -623,6 +627,7 @@ internal sealed partial class DwgCanvas : Control
             if (GripHandleEscape()) return true;
             if (MoveHandleEscape()) return true;
             if (BreakHandleEscape()) return true;
+            if (TrimHandleEscape()) return true;
             if (RotateHandleEscape()) return true;
             if (ScaleHandleEscape()) return true;
             if (OffsetHandleEscape()) return true;

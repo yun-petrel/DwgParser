@@ -403,6 +403,55 @@ Ok(brArcPolyPieces.Count == 2
 Ok(!DwgParser.WinForms.EntityBreak.TryBreak(brArcPoly, new Vec2(5, 50), new Vec2(10, 0), out _, out _),
    "多段线打断点离轮廓太远：拒绝");
 
+Console.WriteLine("== 修剪几何（EntityTrim 直线/圆/圆弧） ==");
+var trTarget = new DwgEntity { Handle = 50, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+var trCut = new DwgEntity { Handle = 51, Kind = DwgEntityType.Line, Start = new Vec2(5, -5), End = new Vec2(5, 5) };
+var trBounds = new List<DwgEntity> { trCut };
+
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trTarget, new Vec2(2, 0), trBounds, out var trLeft, out _)
+   && trLeft.Count == 1 && Math.Abs(trLeft[0].Start.X - 5) < 1e-9 && Math.Abs(trLeft[0].End.X - 10) < 1e-9,
+   "直线修剪：点左侧删左段，只剩 [5,10]");
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trTarget, new Vec2(8, 0), trBounds, out var trRight, out _)
+   && trRight.Count == 1 && Math.Abs(trRight[0].Start.X) < 1e-9 && Math.Abs(trRight[0].End.X - 5) < 1e-9,
+   "直线修剪：点右侧删右段，只剩 [0,5]");
+
+var trParallel = new DwgEntity { Handle = 52, Kind = DwgEntityType.Line, Start = new Vec2(0, 5), End = new Vec2(10, 5) };
+Ok(!DwgParser.WinForms.EntityTrim.TryTrim(trTarget, new Vec2(2, 0), new List<DwgEntity> { trParallel }, out _, out var trWhy)
+   && trWhy.Contains("没有交点"), "直线修剪：无交点时拒绝");
+Ok(!DwgParser.WinForms.EntityTrim.TryTrim(trTarget, new Vec2(50, 50), trBounds, out _, out _), "直线修剪：点击离对象太远拒绝");
+
+// 圆被一条过圆心的直线切两刀：点上半圈即删掉 [0,π]，留下下半圈
+var trCircle = new DwgEntity { Handle = 53, Kind = DwgEntityType.Circle, Center = new Vec2(0, 0), Radius = 5 };
+var trBar = new DwgEntity { Handle = 54, Kind = DwgEntityType.Line, Start = new Vec2(-10, 0), End = new Vec2(10, 0) };
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trCircle, new Vec2(0, 5), new List<DwgEntity> { trBar }, out var trArcPieces, out _)
+   && trArcPieces.Count == 1 && trArcPieces[0].Kind == DwgEntityType.Arc, "圆修剪：被切成一段圆弧");
+Ok(trArcPieces.Count == 1
+   && Math.Abs(trArcPieces[0].StartAngle - Math.PI) < 1e-6
+   && Math.Abs(trArcPieces[0].EndAngle - Math.PI * 2) < 1e-6, "圆修剪：保留 pi -> 2pi 的下半圈");
+
+// 圆弧在 x=5 处被切断：交点为 pi/3，点 0.5 弧度处删 [0, pi/3]
+var trArc = new DwgEntity
+{
+    Handle = 55,
+    Kind = DwgEntityType.Arc,
+    Center = new Vec2(0, 0),
+    Radius = 10,
+    StartAngle = 0,
+    EndAngle = Math.PI / 2
+};
+var trVLine = new DwgEntity { Handle = 56, Kind = DwgEntityType.Line, Start = new Vec2(5, -10), End = new Vec2(5, 10) };
+var trPick = new Vec2(10 * Math.Cos(0.5), 10 * Math.Sin(0.5));
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trArc, trPick, new List<DwgEntity> { trVLine }, out var trArcRest, out _)
+   && trArcRest.Count == 1 && Math.Abs(trArcRest[0].StartAngle - Math.PI / 3) < 1e-6,
+   "圆弧修剪：删到交点 pi/3，剩余 [pi/3, pi/2]");
+
+// 多段线可作为剪切边：直线段同样参与求交
+var trPolyBound = new DwgEntity { Handle = 57, Kind = DwgEntityType.LwPolyline };
+trPolyBound.Points.AddRange(new[] { new Vec2(5, -5), new Vec2(5, 5) });
+trPolyBound.Bulges.AddRange(new[] { 0.0 });
+Ok(DwgParser.WinForms.EntityTrim.TryTrim(trTarget, new Vec2(2, 0), new List<DwgEntity> { trPolyBound }, out var trFromPoly, out _)
+   && trFromPoly.Count == 1 && Math.Abs(trFromPoly[0].Start.X - 5) < 1e-6, "多段线作剪切边：交点生效");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

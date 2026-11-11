@@ -182,6 +182,8 @@ internal sealed partial class MainForm
         join.Click += (_, _) => BeginJoin();
         var breakItem = new ToolStripMenuItem("打断…") { ShortcutKeyDisplayString = "BR" };
         breakItem.Click += (_, _) => BeginBreak();
+        var trimItem = new ToolStripMenuItem("修剪…") { ShortcutKeyDisplayString = "TR" };
+        trimItem.Click += (_, _) => BeginTrim();
 
         edit.DropDownOpening += (_, _) =>
         {
@@ -199,6 +201,7 @@ internal sealed partial class MainForm
             fillet.Enabled = has;
             join.Enabled = _canvas.SelectionCount >= 2;
             breakItem.Enabled = has;
+            trimItem.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(move);
@@ -213,6 +216,7 @@ internal sealed partial class MainForm
         edit.DropDownItems.Add(fillet);
         edit.DropDownItems.Add(join);
         edit.DropDownItems.Add(breakItem);
+        edit.DropDownItems.Add(trimItem);
         edit.DropDownItems.Add(erase);
 
         var draw = new ToolStripMenuItem("绘图(&D)");
