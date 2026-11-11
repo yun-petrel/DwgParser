@@ -144,4 +144,145 @@ internal sealed partial class MainForm
         }
         return any ? new Bounds2(minX, minY, maxX, maxY) : null;
     }
+
+    /// <summary>
+    /// 环形阵列（AutoCAD ARRAYPOLAR）。与矩形分支共用同一套「克隆 + AppendEditUnit」：
+    /// 差别只在副本落位方式——绕圆心转角度。
+    ///
+    /// 步距语义按 AutoCAD 分两种：填充 360 度时步距 = 360/总数（首尾不重叠，转满一圈），
+    /// 小于 360 度时步距 = 角度/(总数-1)（首末两项分别落在起止边上）。
+    /// 若统一用 360/总数，填 90 度会得到「只铺了 3/4 圈」的结果，与用户看到的填充角度对不上。
+    ///
+    /// 「旋转副本」开关：勾选时直接对副本绕圆心做 TryRotate，方向与位置一起转（精确）；
+    /// 不勾选时只挪位置——按对象的包围盒中心绕圆心旋转算位移再平移，方向字段保持不变。
+    /// 用包围盒中心而不是各族的插入点，是因为插入点字段在 Text/Insert 上语义不一，
+    /// 而阵列副本的位置精确到包围盒中心已足够，代价是不规则形状的偏移会有点微小漂移。
+    /// </summary>
+    private void BeginPolarArray()
+    {
+        const string cmd = "ARRAYPOLAR";
+        if (_scene == null)
+        {
+            _statusCursor.Text = $"{cmd}：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = $"{cmd}：请先选择对象";
+            return;
+        }
+
+        var targets = new List<DwgEntity>();
+        int locked = 0, unsupported = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            if (!EntityMove.CanTranslate(e)) { unsupported++; continue; }
+            targets.Add(e);
+        }
+
+        if (targets.Count == 0)
+        {
+            _statusCursor.Text = locked > 0
+                ? $"{cmd}：{locked} 个对象位于锁定层，不可阵列"
+                : $"{cmd}：选中的 {unsupported} 个对象类型暂不支持阵列";
+            return;
+        }
+
+        // 圆心默认取选中集包围盒中心：多数场景下用户想绕的就是对象自己的中心
+        var box = SelectionBounds(targets);
+        if (box is not { } bounds)
+        {
+            _statusCursor.Text = $"{cmd}：选中对象没有有效范围，无法确定阵列中心";
+            return;
+        }
+        double cx = (bounds.MinX + bounds.MaxX) * 0.5;
+        double cy = (bounds.MinY + bounds.MaxY) * 0.5;
+
+        using var dlg = new PolarArrayDialog(6, 360.0, true);
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+        {
+            _statusCursor.Text = $"{cmd}：已取消";
+            return;
+        }
+
+        int count = dlg.Count;
+        double fillAngle = dlg.FillAngle;
+        bool rotateItems = dlg.RotateItems;
+
+        long copies = (long)(count - 1) * targets.Count;
+        if (copies <= 0)
+        {
+            _statusCursor.Text = $"{cmd}：项目总数至少为 2，未做改动";
+            return;
+        }
+        if (copies > MaxArrayCopies)
+        {
+            _statusCursor.Text = $"{cmd}：需要生成 {copies} 个副本，超过上限 {MaxArrayCopies}；请减少项目总数";
+            return;
+        }
+
+        double step = fillAngle >= 359.9999
+            ? 360.0 / count
+            : fillAngle / Math.Max(count - 1, 1);
+        if (!double.IsFinite(step) || Math.Abs(step) < 1e-12)
+        {
+            _statusCursor.Text = $"{cmd}：填充角度与项目总数得到 0 度步距，未做改动";
+            return;
+        }
+
+        int baseIndex = _scene.AllEntities.Count;
+        var unit = new AppendEditUnit($"环形阵列 {count} 项");
+        var created = new List<DwgEntity>();
+        double radPerDeg = Math.PI / 180.0;
+
+        for (int i = 1; i < count; i++)
+        {
+            double angle = step * i;
+            double rad = angle * radPerDeg;
+            double cos = Math.Cos(rad), sin = Math.Sin(rad);
+
+            foreach (var source in targets)
+            {
+                var clone = source.Clone();
+                if (rotateItems)
+                {
+                    EntityRotate.TryRotate(clone, cx, cy, angle);
+                }
+                else
+                {
+                    // 只挪位置：绕圆心的旋转折算成平移量 (R·(p-c)+c) - p
+                    var b = _scene.BoundsOf(clone);
+                    var anchor = b.IsFinite
+                        ? new Vec2((b.MinX + b.MaxX) * 0.5, (b.MinY + b.MaxY) * 0.5)
+                        : clone.Start;
+                    double dx = (anchor.X - cx) * cos - (anchor.Y - cy) * sin + cx - anchor.X;
+                    double dy = (anchor.X - cx) * sin + (anchor.Y - cy) * cos + cy - anchor.Y;
+                    EntityMove.TryTranslate(clone, dx, dy);
+                }
+
+                unit.Record(baseIndex + created.Count, clone);
+                created.Add(clone);
+            }
+        }
+
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        var all = new List<DwgEntity>(created.Count + targets.Count);
+        all.AddRange(targets);
+        all.AddRange(created);
+        _canvas.SelectEntities(all, false);
+
+        RefreshEntityList();
+        _canvas.InvalidateRender();
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        _statusCursor.Text = $"{cmd}：已生成 {count} 项环形阵列（{unit.Affected.Count} 个副本，"
+            + $"填充 {fillAngle:0.#} 度，步距 {step:0.###} 度"
+            + (rotateItems ? "，副本随角旋转" : "，副本只挪位置")
+            + "）（Ctrl+Z 可撤销）";
+    }
 }
