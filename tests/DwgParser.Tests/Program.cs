@@ -490,6 +490,55 @@ Ok(DwgParser.WinForms.EntityExtend.TryExtend(exArc, exPickStart, new List<DwgEnt
 Ok(!DwgParser.WinForms.EntityExtend.CanExtend(new DwgEntity { Handle = 65, Kind = DwgEntityType.Circle, Radius = 5 }),
    "圆没有端点：不可延伸");
 
+Console.WriteLine("== 拉伸几何（EntityStretch 窗口 + 夹点位移） ==");
+var stLine = new DwgEntity { Handle = 70, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+var stGrips = new List<DwgParser.WinForms.EntityStretch.GripMove>();
+var stMoves = new List<DwgEntity>();
+var stAll = new List<DwgEntity> { stLine };
+
+DwgParser.WinForms.EntityStretch.BuildPlan(stAll,
+    DwgParser.WinForms.EntityStretch.StretchBox.From(new Vec2(-1, -1), new Vec2(11, 1)),
+    new Vec2(0, 5), stGrips, stMoves);
+Ok(stGrips.Count == 2 && stMoves.Count == 0
+   && Math.Abs(stGrips[0].NewPoint.Y - 5) < 1e-9 && Math.Abs(stGrips[1].NewPoint.Y - 5) < 1e-9,
+   "直线两端都在窗内：两个端点一起走（等于整体移动）");
+
+DwgParser.WinForms.EntityStretch.BuildPlan(stAll,
+    DwgParser.WinForms.EntityStretch.StretchBox.From(new Vec2(8, -1), new Vec2(12, 1)),
+    new Vec2(0, 5), stGrips, stMoves);
+Ok(stGrips.Count == 1 && stGrips[0].GripIndex == 1 && stMoves.Count == 0
+   && Math.Abs(stGrips[0].NewPoint.X - 10) < 1e-9 && Math.Abs(stGrips[0].NewPoint.Y - 5) < 1e-9,
+   "直线只有终点在窗内：只拉伸终点");
+
+DwgParser.WinForms.EntityStretch.BuildPlan(stAll,
+    DwgParser.WinForms.EntityStretch.StretchBox.From(new Vec2(4, -1), new Vec2(6, 1)),
+    new Vec2(0, 5), stGrips, stMoves);
+Ok(stGrips.Count == 0 && stMoves.Count == 1 && ReferenceEquals(stMoves[0], stLine),
+   "直线两端都在窗外但穿过窗口：整体移动");
+
+DwgParser.WinForms.EntityStretch.BuildPlan(stAll,
+    DwgParser.WinForms.EntityStretch.StretchBox.From(new Vec2(20, 20), new Vec2(30, 30)),
+    new Vec2(0, 5), stGrips, stMoves);
+Ok(stGrips.Count == 0 && stMoves.Count == 0, "窗口没压到任何对象：不产生改动");
+
+var stPoly = new DwgEntity { Handle = 71, Kind = DwgEntityType.LwPolyline };
+stPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10) });
+stPoly.Bulges.AddRange(new[] { 0.0, 0.0 });
+var stPolyList = new List<DwgEntity> { stPoly };
+DwgParser.WinForms.EntityStretch.BuildPlan(stPolyList,
+    DwgParser.WinForms.EntityStretch.StretchBox.From(new Vec2(9, -1), new Vec2(11, 1)),
+    new Vec2(5, 0), stGrips, stMoves);
+Ok(stGrips.Count == 1 && stGrips[0].GripIndex == 1 && stMoves.Count == 0
+   && Math.Abs(stGrips[0].NewPoint.X - 15) < 1e-9,
+   "多段线只有中间顶点在窗内：只挪该顶点");
+
+var stCircle = new DwgEntity { Handle = 72, Kind = DwgEntityType.Circle, Center = new Vec2(5, 5), Radius = 2 };
+DwgParser.WinForms.EntityStretch.BuildPlan(new List<DwgEntity> { stCircle },
+    DwgParser.WinForms.EntityStretch.StretchBox.From(new Vec2(4, 4), new Vec2(6, 6)),
+    new Vec2(0, 3), stGrips, stMoves);
+Ok(stGrips.Count == 1 && stGrips[0].GripIndex == 0
+   && Math.Abs(stGrips[0].NewPoint.Y - 8) < 1e-9, "圆心在窗内：整体移动圆");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

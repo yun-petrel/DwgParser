@@ -184,6 +184,8 @@ internal sealed partial class MainForm
         breakItem.Click += (_, _) => BeginBreak();
         var extendItem = new ToolStripMenuItem("延伸…") { ShortcutKeyDisplayString = "EX" };
         extendItem.Click += (_, _) => BeginExtend();
+        var stretchItem = new ToolStripMenuItem("拉伸…") { ShortcutKeyDisplayString = "S" };
+        stretchItem.Click += (_, _) => BeginStretch();
         var trimItem = new ToolStripMenuItem("修剪…") { ShortcutKeyDisplayString = "TR" };
         trimItem.Click += (_, _) => BeginTrim();
 
@@ -204,6 +206,7 @@ internal sealed partial class MainForm
             join.Enabled = _canvas.SelectionCount >= 2;
             breakItem.Enabled = has;
             extendItem.Enabled = has;
+            stretchItem.Enabled = has;
             trimItem.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
@@ -220,6 +223,7 @@ internal sealed partial class MainForm
         edit.DropDownItems.Add(join);
         edit.DropDownItems.Add(breakItem);
         edit.DropDownItems.Add(extendItem);
+        edit.DropDownItems.Add(stretchItem);
         edit.DropDownItems.Add(trimItem);
         edit.DropDownItems.Add(erase);
 
