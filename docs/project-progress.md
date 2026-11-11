@@ -78,3 +78,5 @@ G12 610/610、G8 已知坏挂 0 项、G11 渲染哈希=基线）。
    仍缺：标注、多选批量属性编辑、样条偏移、含弧段的圆角/倒角、含弧段的合并（JOIN）、
    EXTEND 的多段线目标与「延伸后绕成整圈」的外扩；
    拉伸（STRETCH）走夹点定义，样条/Hatch/标注等无夹点族不参与。
+   现状判定、十步打通路径与解冻条件见 `docs/decisions/ADR-001-frontend-edits-writeback.md`；
+   `dwginfo <图> --writeback-probe` 可复跑句柄空间与实体分布画像（只读）。

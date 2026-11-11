@@ -1,3 +1,4 @@
+// AI生成
 using DwgParser.Core;
 using DwgParser.Core.Format;
 using DwgParser.Core.Objects;
@@ -23,6 +24,7 @@ public static partial class Program
             Console.WriteLine("  --preview <file.bmp> 导出内嵌预览位图");
             Console.WriteLine("  --entities           解析对象流并列出实体");
             Console.WriteLine("  --eedaudit           EED 链普查：弃解具名 + 列信息段计数（只读诊断）");
+            Console.WriteLine("  --writeback-probe    落盘前提画像：句柄空间/实体分布/写回缺口（只读诊断）");
             Console.WriteLine("  --json <file.json>   导出实体/图层/块的结构化 JSON（隐含 --entities，供真值比对）");
             Console.WriteLine("  --svg <file.svg>     渲染为 SVG（隐含 --entities）");
             Console.WriteLine("  --acis <file.sab>    导出 R2013+ ACIS 三族外置于 AcDs 数据树的几何负载（隐含 --entities）");
@@ -69,6 +71,8 @@ public static partial class Program
                 Console.WriteLine($"h={r.Handle:X5} t={r.TypeCode,4} bytes={r.BodyEnd - r.BodyStart,6} v={r.SourceVersion}");
             return 0;
         }
+
+        if (args.Contains("--writeback-probe")) return WritebackProbe.Run(path);
 
         if (args.Contains("--fieldize"))
         {
