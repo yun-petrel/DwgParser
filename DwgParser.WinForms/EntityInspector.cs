@@ -1,3 +1,4 @@
+// AI生成
 using System.Globalization;
 using DwgParser.Core.Format;
 using DwgParser.Core.Objects;
@@ -220,6 +221,70 @@ internal static class EntityInspector
                 }
             };
         }
+        return rows;
+    }
+
+    /// <summary>多选值不一致时的占位文本（对应 AutoCAD 的 *VARIES*）。</summary>
+    public const string MultiValuePlaceholder = "（多个值）";
+
+    /// <summary>
+    /// 多选批量属性：把若干实体的属性行表合并成「共同可写字段」表。
+    /// 字段取交集（按第一份表的顺序，保证表顺序稳定），值一致显示该值、不一致显示占位符；
+    /// 返回行的 Apply 把同一个输入依次应用到每份表的同名行——任一实体解析失败即整批报错，
+    /// 不做「改了一半」的静默半成功。
+    /// 只做合并与应用，不判断锁定层：锁定过滤在调用方（主窗体），这样本方法可以纯逻辑自检。
+    /// </summary>
+    public static List<PropRow> MergeMulti(IReadOnlyList<IReadOnlyList<PropRow>> tables)
+    {
+        var rows = new List<PropRow>();
+        if (tables.Count == 0) return rows;
+
+        foreach (var first in tables[0])
+        {
+            if (first.IsReadOnly) continue;   // 句柄/类型这类只读字段在多选下没有编辑意义
+
+            var picked = new List<PropRow>(tables.Count) { first };
+            bool all = true;
+            for (int i = 1; i < tables.Count; i++)
+            {
+                PropRow? match = null;
+                foreach (var candidate in tables[i])
+                {
+                    if (candidate.IsReadOnly || candidate.Name != first.Name) continue;
+                    match = candidate;
+                    break;
+                }
+                if (match is null) { all = false; break; }
+                picked.Add(match);
+            }
+            if (!all) continue;
+
+            string value = picked[0].Value;
+            for (int i = 1; i < picked.Count; i++)
+            {
+                if (picked[i].Value == value) continue;
+                value = MultiValuePlaceholder;
+                break;
+            }
+
+            rows.Add(new PropRow
+            {
+                Name = first.Name,
+                Value = value,
+                Kind = first.Kind,
+                Choices = first.Choices,
+                Apply = text =>
+                {
+                    foreach (var row in picked)
+                    {
+                        var error = row.Apply?.Invoke(text);
+                        if (error != null) return error;
+                    }
+                    return null;
+                }
+            });
+        }
+
         return rows;
     }
 

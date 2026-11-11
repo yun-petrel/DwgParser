@@ -637,6 +637,65 @@ Ok(DwgParser.WinForms.EntityExtend.TryExtend(exArcPl, exArcPick, new List<DwgEnt
    && Math.Abs(exO3.Bulge + 1.0) < 1e-4,
    "多段线弧段末端：圆心不动、扫角外扩到边界，凸度按新扫角重算为半圆");
 
+Console.WriteLine("== 多选批量属性（EntityInspector.MergeMulti） ==");
+int mv1 = 1, mv2 = 7;
+System.Func<string, string?> setColor1 = t =>
+{
+    if (!int.TryParse(t, System.Globalization.NumberStyles.Integer,
+                      System.Globalization.CultureInfo.InvariantCulture, out int v)) return "非法整数";
+    mv1 = v;
+    return null;
+};
+System.Func<string, string?> setColor2 = t =>
+{
+    if (!int.TryParse(t, System.Globalization.NumberStyles.Integer,
+                      System.Globalization.CultureInfo.InvariantCulture, out int v)) return "非法整数";
+    mv2 = v;
+    return null;
+};
+var mt1 = new List<DwgParser.WinForms.PropRow>
+{
+    new() { Name = "颜色索引", Value = "1", Kind = DwgParser.WinForms.PropKind.Integer, Apply = setColor1 },
+    new() { Name = "半径", Value = "5", Kind = DwgParser.WinForms.PropKind.Number, Apply = _ => null },
+    new() { Name = "句柄", Value = "0x1", Kind = DwgParser.WinForms.PropKind.ReadOnly },
+};
+var mt2 = new List<DwgParser.WinForms.PropRow>
+{
+    new() { Name = "颜色索引", Value = "7", Kind = DwgParser.WinForms.PropKind.Integer, Apply = setColor2 },
+    new() { Name = "半径", Value = "5", Kind = DwgParser.WinForms.PropKind.Number, Apply = _ => null },
+    new() { Name = "句柄", Value = "0x2", Kind = DwgParser.WinForms.PropKind.ReadOnly },
+};
+
+var mergedMulti = DwgParser.WinForms.EntityInspector.MergeMulti(
+    new List<IReadOnlyList<DwgParser.WinForms.PropRow>> { mt1, mt2 });
+Ok(mergedMulti.Count == 2 && mergedMulti[0].Name == "颜色索引" && mergedMulti[1].Name == "半径",
+   "多选合并：只留共同可写字段，只读字段不出现");
+Ok(mergedMulti[0].Value == DwgParser.WinForms.EntityInspector.MultiValuePlaceholder
+   && mergedMulti[1].Value == "5",
+   "多选合并：值不同显示占位符，值相同显示实际值");
+Ok(mergedMulti[0].Apply!("3") == null && mv1 == 3 && mv2 == 3,
+   "多选合并：一次改值批量应用到每个实体");
+
+var mt3 = new List<DwgParser.WinForms.PropRow>
+{
+    new() { Name = "颜色索引", Value = "1", Kind = DwgParser.WinForms.PropKind.Integer, Apply = _ => null },
+};
+var mergedSubset = DwgParser.WinForms.EntityInspector.MergeMulti(
+    new List<IReadOnlyList<DwgParser.WinForms.PropRow>> { mt1, mt3 });
+Ok(mergedSubset.Count == 1 && mergedSubset[0].Name == "颜色索引",
+   "多选合并：字段取交集，只有一个实体支持的字段不出现");
+
+var mtBad = new List<DwgParser.WinForms.PropRow>
+{
+    new() { Name = "颜色索引", Value = "1", Kind = DwgParser.WinForms.PropKind.Integer,
+            Apply = t => t == "9" ? "颜色索引应在 0-256" : null },
+    new() { Name = "半径", Value = "5", Kind = DwgParser.WinForms.PropKind.Number, Apply = _ => null },
+};
+var mergedBad = DwgParser.WinForms.EntityInspector.MergeMulti(
+    new List<IReadOnlyList<DwgParser.WinForms.PropRow>> { mt1, mtBad });
+Ok(mergedBad[0].Apply!("9") == "颜色索引应在 0-256",
+   "多选合并：任一实体解析失败即整批报错，不静默半成功");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

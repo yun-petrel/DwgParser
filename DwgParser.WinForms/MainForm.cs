@@ -17,7 +17,6 @@ internal sealed partial class MainForm : Form
     private long _lastCoordMs;
 
     /// <summary>多选时属性面板最多列出的摘要行数，避免一次框选几万实体时卡住 UI。</summary>
-    private const int MaxMultiSummaryRows = 200;
 
     /// <summary>画布选择回填到左侧列表的最大条目数；超出部分不再逐项高亮。</summary>
     private const int MaxListSelectionSync = 500;
@@ -445,66 +444,6 @@ internal sealed partial class MainForm : Form
         SyncListSelection();
     }
 
-    private void RefreshProperties()
-    {
-        _propGrid.Rows.Clear();
-        var selection = _canvas.SelectedEntities;
-        if (_scene == null || selection.Count == 0)
-        {
-            _rows = new List<PropRow>();
-            _propHeader.Text = "未选中实体（在画布上单击或左键框选，或从左侧列表选择）";
-            return;
-        }
-
-        if (selection.Count > 1)
-        {
-            _rows = new List<PropRow>();
-            _propHeader.Text = $"已选 {selection.Count} 个实体 —— 多选为只读摘要，单击单个实体可编辑属性";
-            int shown = 0;
-            foreach (var multi in selection)
-            {
-                if (shown >= MaxMultiSummaryRows) break;
-                int idx = _propGrid.Rows.Add($"{multi.Kind}  0x{multi.Handle:X6}",
-                    $"{_scene.LayerNameOf(multi.LayerHandle)}  色{multi.ColorIndex}"
-                    + (_scene.IsEditable(multi) ? "" : "  锁定"));
-                _propGrid.Rows[idx].Cells[1].ReadOnly = true;
-                shown++;
-            }
-            if (selection.Count > shown)
-            {
-                int extra = _propGrid.Rows.Add("…", $"另有 {selection.Count - shown} 个未列出");
-                _propGrid.Rows[extra].Cells[1].ReadOnly = true;
-            }
-            return;
-        }
-
-        var e = selection[^1];
-        _rows = EntityInspector.Build(e, _scene);
-        bool locked = !_scene.IsEditable(e);
-        _propHeader.Text = locked
-            ? $"{e.Kind}  句柄 0x{e.Handle:X}  —— 锁定层：可参照，不可编辑"
-            : $"{e.Kind}  句柄 0x{e.Handle:X}  —— 改值后视图立即重绘";
-        foreach (var row in _rows)
-        {
-            int idx = _propGrid.Rows.Add(row.Name, row.Value);
-            var cell = _propGrid.Rows[idx].Cells[1];
-            // 锁定层整片灰掉：AutoCAD 的 PROPERTIES 对锁定对象同样全灰，值仍可读
-            if (row.IsReadOnly || locked)
-            {
-                cell.ReadOnly = true;
-                cell.Style.BackColor = SystemColors.Control;
-                cell.Style.ForeColor = SystemColors.GrayText;
-                if (locked && !row.IsReadOnly) cell.ToolTipText = "锁定层：可参照，不可编辑";
-            }
-            else if (row.Kind is PropKind.Choice or PropKind.Boolean)
-            {
-                cell.ReadOnly = true;
-                cell.ToolTipText = "可选：" + string.Join(" / ", row.Choices);
-                cell.Style.BackColor = Color.FromArgb(245, 250, 255);
-            }
-        }
-    }
-
     private void RefreshStatus()
     {
         if (_scene == null)
@@ -568,81 +507,6 @@ internal sealed partial class MainForm : Form
         }
     }
 
-
-    private void PropGrid_CellBeginEdit(object? sender, DataGridViewCellCancelEventArgs e)
-    {
-        if (e.ColumnIndex != 1 || e.RowIndex < 0 || e.RowIndex >= _rows.Count) return;
-        var row = _rows[e.RowIndex];
-        if (row.Kind is not (PropKind.Choice or PropKind.Boolean)) return;
-
-        e.Cancel = true;
-        BeginInvoke(() => ShowChoiceMenu(e.RowIndex, row));
-    }
-
-    private void ShowChoiceMenu(int rowIndex, PropRow row)
-    {
-        if (row.Choices.Length == 0) return;
-        var menu = new ContextMenuStrip { ShowImageMargin = false };
-        foreach (var choice in row.Choices)
-        {
-            var item = new ToolStripMenuItem(choice) { Checked = choice == row.Value };
-            item.Click += (_, _) => ApplyEdit(rowIndex, row, choice);
-            menu.Items.Add(item);
-        }
-        var cell = _propGrid.Rows[rowIndex].Cells[1];
-        var rect = _propGrid.GetCellDisplayRectangle(1, rowIndex, true);
-        menu.Closed += (_, _) => menu.Dispose();
-        menu.Show(_propGrid, rect.Left, rect.Bottom);
-    }
-
-    private void PropGrid_CellEndEdit(object? sender, DataGridViewCellEventArgs e)
-    {
-        if (e.ColumnIndex != 1 || e.RowIndex < 0 || e.RowIndex >= _rows.Count) return;
-        var row = _rows[e.RowIndex];
-        if (row.IsReadOnly) return;
-        string text = _propGrid.Rows[e.RowIndex].Cells[1].Value?.ToString() ?? "";
-        if (text == row.Value) return;
-        ApplyEdit(e.RowIndex, row, text);
-    }
-
-    private void ApplyEdit(int rowIndex, PropRow row, string text)
-    {
-        if (_scene == null || row.Apply is null) return;
-        var entity = _canvas.Selected;
-        if (entity == null) return;
-
-        // 兜底：单元格 ReadOnly 只是 UI 层，粘贴/程序化赋值可以绕过；以图层状态为准
-        if (!_scene.IsEditable(entity))
-        {
-            _statusCursor.Text = $"「{row.Name}」未修改：所在图层已锁定";
-            RefreshProperties();
-            return;
-        }
-
-        string? error;
-        try
-        {
-            error = row.Apply(text);
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-        }
-
-        if (error != null)
-        {
-            MessageBox.Show(this, $"「{row.Name}」改值失败：\n{error}", "无效输入",
-                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-
-        RefreshProperties();
-        UpdateListRow(entity);
-        if (error == null)
-        {
-            _canvas.InvalidateRender();
-            RefreshStatus();
-        }
-    }
 
     private void UpdateListRow(DwgEntity entity)
     {
