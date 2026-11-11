@@ -19,6 +19,8 @@ internal sealed partial class MainForm
         _canvas.RotateCancelled += CancelRotate;
         _canvas.ScaleRequested += CompleteScale;
         _canvas.ScaleCancelled += CancelScale;
+        _canvas.OffsetPointPicked += CompleteOffset;
+        _canvas.OffsetCancelled += CancelOffset;
         _canvas.GripRequested += OnGripCommitted;
         _canvas.GripCancelled += OnGripCancelled;
         _canvas.DrawCompleted += OnDrawCompleted;

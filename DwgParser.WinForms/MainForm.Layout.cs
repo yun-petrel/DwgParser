@@ -166,6 +166,8 @@ internal sealed partial class MainForm
         rotate.Click += (_, _) => BeginRotate();
         var scale = new ToolStripMenuItem("缩放选中对象") { ShortcutKeyDisplayString = "SC" };
         scale.Click += (_, _) => BeginScale();
+        var offset = new ToolStripMenuItem("偏移选中对象") { ShortcutKeyDisplayString = "O" };
+        offset.Click += (_, _) => BeginOffset();
 
         edit.DropDownOpening += (_, _) =>
         {
@@ -175,12 +177,14 @@ internal sealed partial class MainForm
             copy.Enabled = has;
             rotate.Enabled = has;
             scale.Enabled = has;
+            offset.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(move);
         edit.DropDownItems.Add(copy);
         edit.DropDownItems.Add(rotate);
         edit.DropDownItems.Add(scale);
+        edit.DropDownItems.Add(offset);
         edit.DropDownItems.Add(erase);
 
         var draw = new ToolStripMenuItem("绘图(&D)");

@@ -356,6 +356,93 @@ internal sealed partial class MainForm
             + "（Ctrl+Z 可撤销）";
     }
 
+    private DwgEntity? _offsetSource;
+
+    /// <summary>
+    /// 偏移（AutoCAD OFFSET）：要求恰好一个可偏移对象，取「通过点」生成过该点的平行副本。
+    /// 一次点击同时给出距离与侧，省掉「先输距离再点方向」的两段式。
+    /// 多段线/样条等族的偏移要按段法向求交并处理凹凸角与自交，本界面不做近似，明确报不支持。
+    /// </summary>
+    private void BeginOffset()
+    {
+        if (_scene == null)
+        {
+            _statusCursor.Text = "OFFSET：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "OFFSET：请先选择要偏移的对象";
+            return;
+        }
+
+        var candidates = new List<DwgEntity>();
+        int locked = 0, unsupported = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            if (!EntityOffset.CanOffset(e)) { unsupported++; continue; }
+            candidates.Add(e);
+        }
+
+        if (candidates.Count != 1)
+        {
+            _statusCursor.Text = candidates.Count == 0
+                ? (locked > 0
+                    ? $"OFFSET：{locked} 个对象位于锁定层，不可偏移"
+                    : $"OFFSET：选中的 {unsupported} 个对象类型暂不支持偏移（仅直线/射线/构造线/圆/圆弧）")
+                : $"OFFSET：请只选中 1 个对象（当前可偏移 {candidates.Count} 个）";
+            return;
+        }
+
+        _offsetSource = candidates[0];
+        _btnMeasure.Checked = false;
+        _canvas.MoveActive = false;
+        _canvas.RotateActive = false;
+        _canvas.ScaleActive = false;
+        _canvas.OffsetSource = _offsetSource;
+        _canvas.OffsetActive = true;
+        _statusCursor.Text = "OFFSET：指定通过点（连续偏移，Esc 结束）"
+            + (unsupported > 0 ? $"；{unsupported} 个选中对象类型不支持已忽略" : "")
+            + (locked > 0 ? $"；{locked} 个锁定层对象已忽略" : "");
+    }
+
+    private void CompleteOffset(Vec2 through)
+    {
+        var source = _offsetSource;
+        if (_scene == null || source is null) return;
+
+        var copy = EntityOffset.Offset(source, through);
+        if (copy is null)
+        {
+            _statusCursor.Text = "OFFSET：通过点落在原对象上或几何退化，未创建副本";
+            return;
+        }
+
+        var unit = new AppendEditUnit("偏移");
+        unit.Record(_scene.AllEntities.Count, copy);
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        _canvas.SelectEntities(new List<DwgEntity> { copy }, false);
+        RefreshEntityList();
+        _canvas.InvalidateRender();
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        // 源对象保持不变，可继续偏移同一对象的其它距离（AutoCAD 行为）
+        _canvas.OffsetSource = source;
+        _canvas.OffsetActive = true;
+        _statusCursor.Text = "OFFSET：已创建 1 个偏移副本（Ctrl+Z 可撤销）；继续指定通过点，Esc 结束";
+    }
+
+    private void CancelOffset()
+    {
+        _offsetSource = null;
+        _statusCursor.Text = "OFFSET：已结束";
+    }
+
     private List<DwgEntity>? _scaleTargets;
 
     /// <summary>
@@ -453,6 +540,87 @@ internal sealed partial class MainForm
     {
         _scaleTargets = null;
         _statusCursor.Text = "SCALE：已取消";
+    }
+
+    private List<DwgEntity>? _mirrorTargets;
+
+    /// <summary>
+    /// 镜像选中对象（AutoCAD MIRROR）。两次取点定镜像线，第二点落定即反射；
+    /// 源对象保留（AutoCAD 默认对「是否删除源对象」答 N），需要删源时再按 Del。
+    /// </summary>
+    private void BeginMirror()
+    {
+        if (_scene == null)
+        {
+            _statusCursor.Text = "MIRROR：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "MIRROR：请先选择对象";
+            return;
+        }
+
+        var targets = new List<DwgEntity>();
+        int locked = 0, unsupported = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            if (!EntityMirror.CanMirror(e)) { unsupported++; continue; }
+            targets.Add(e);
+        }
+
+        if (targets.Count == 0)
+        {
+            _statusCursor.Text = locked > 0
+                ? $"MIRROR：{locked} 个对象位于锁定层，不可镜像"
+                : $"MIRROR：选中的 {unsupported} 个对象类型暂不支持镜像";
+            return;
+        }
+
+        _mirrorTargets = targets;
+        _btnMeasure.Checked = false;
+        _canvas.MoveActive = false;
+        _canvas.RotateActive = false;
+        _canvas.ScaleActive = false;
+        _canvas.MirrorActive = true;
+        _statusCursor.Text = $"MIRROR：指定镜像线第一点（{targets.Count} 个对象"
+            + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
+            + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
+            + "；Esc 取消）";
+    }
+
+    private void CompleteMirror(Vec2 lineStart, Vec2 lineEnd)
+    {
+        var targets = _mirrorTargets;
+        _mirrorTargets = null;
+        if (_scene == null || targets is not { Count: > 0 }) return;
+
+        var unit = new MirrorEditUnit(lineStart.X, lineStart.Y, lineEnd.X, lineEnd.Y);
+        foreach (var e in targets) unit.Record(e);
+        if (unit.Affected.Count == 0)
+        {
+            _statusCursor.Text = "MIRROR：没有可镜像的对象";
+            return;
+        }
+
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        _canvas.SelectEntities(unit.Affected, false);
+        _canvas.InvalidateRender();
+        foreach (var e in unit.Affected) UpdateListRow(e);
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        _statusCursor.Text = $"MIRROR：已镜像 {unit.Affected.Count} 个实体（Ctrl+Z 可撤销）";
+    }
+
+    private void CancelMirror()
+    {
+        _mirrorTargets = null;
+        _statusCursor.Text = "MIRROR：已取消";
     }
 
     private List<DwgEntity>? _rotateTargets;

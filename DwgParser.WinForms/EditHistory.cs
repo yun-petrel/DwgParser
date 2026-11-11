@@ -281,6 +281,52 @@ internal sealed class ScaleEditUnit : EditUnit
 }
 
 /// <summary>
+/// 镜像单元：只存镜像线两点，撤销用同一条线再反射一次——反射是对合变换，
+/// 逆变换就是它本身，与 MOVE 的反向平移、ROTATE 的反角同一思路，不存坐标快照。
+/// </summary>
+internal sealed class MirrorEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly double _x1;
+    private readonly double _y1;
+    private readonly double _x2;
+    private readonly double _y2;
+
+    public MirrorEditUnit(double x1, double y1, double x2, double y2)
+    {
+        _x1 = x1;
+        _y1 = y1;
+        _x2 = x2;
+        _y2 = y2;
+    }
+
+    public override string Label => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+        "镜像 {0} 个实体（轴线 {1:0.###}, {2:0.###} → {3:0.###}, {4:0.###}）",
+        _entities.Count, _x1, _y1, _x2, _y2);
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(DwgEntity entity)
+    {
+        if (!EntityMirror.CanMirror(entity)) return false;
+        _entities.Add(entity);
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        // 撤销与重放走同一支反射：反射两次即回到原位，不需要分支里写反变换
+        foreach (var e in _entities)
+        {
+            EntityMirror.TryMirror(e, _x1, _y1, _x2, _y2);
+            scene.InvalidateBounds(e);
+        }
+
+        scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
 /// 新增实体单元（COPY 的副本、LINE/CIRCLE/ARC 画出的对象共用）。
 /// 新对象按「追加到末尾」的索引登记：撤销按索引降序移除、重做按索引升序插回，
 /// 与 ERASE 共用同一套索引语义——不必为「新增」另发明一套增删协议。
