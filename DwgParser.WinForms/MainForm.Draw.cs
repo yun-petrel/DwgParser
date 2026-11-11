@@ -15,6 +15,8 @@ internal sealed partial class MainForm
         _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
         _canvas.MoveRequested += CompleteTransform;
         _canvas.MoveCancelled += CancelTransform;
+        _canvas.RotateRequested += CompleteRotate;
+        _canvas.RotateCancelled += CancelRotate;
         _canvas.GripRequested += OnGripCommitted;
         _canvas.GripCancelled += OnGripCancelled;
         _canvas.DrawCompleted += OnDrawCompleted;
@@ -30,6 +32,8 @@ internal sealed partial class MainForm
         }
 
         _btnMeasure.Checked = false; // 取点语义互斥：绘制与测距不能同时吃左键
+        _canvas.MoveActive = false;   // 平移/旋转的取点也必须让位，否则左键先被它们吃掉
+        _canvas.RotateActive = false;
         _canvas.BeginDraw(kind);
         _statusCursor.Text = kind switch
         {

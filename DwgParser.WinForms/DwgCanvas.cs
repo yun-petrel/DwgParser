@@ -263,6 +263,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMarquee(g);
         DrawMeasureOverlay(g);
         DrawMoveOverlay(g);
+        DrawRotateOverlay(g);
         DrawGripOverlay(g);
         DrawDrawOverlay(g);
         DrawCrosshair(g);
@@ -294,12 +295,13 @@ internal sealed partial class DwgCanvas : Control
     /// </summary>
     private void ApplyCanvasCursor()
     {
-        if (!_mouseInside) { ApplyCanvasCursor(); return; }
+        if (!_mouseInside) { Cursor = Cursors.Default; return; }
         if (_dragging) { Cursor = Cursors.SizeAll; return; }
         if (_gripDragging) { Cursor = Cursors.SizeAll; return; }
         if (_drawKind is not null) { Cursor = Cursors.Cross; return; }
         if (_marqueeActive) { Cursor = Cursors.Cross; return; }
         if (_moveActive) { Cursor = Cursors.Cross; return; }
+        if (_rotateActive) { Cursor = Cursors.Cross; return; }
         Cursor = _crosshair ? Cursors.Cross : Cursors.Default;
     }
 
@@ -462,6 +464,7 @@ internal sealed partial class DwgCanvas : Control
             if (DrawHandleMouseDown(e)) return;
             if (GripHandleMouseDown(e)) return;
             if (MoveHandleMouseDown(e)) return;
+            if (RotateHandleMouseDown(e)) return;
             if (MeasureHandleMouseDown(e)) return;
             _marqueePending = true;
             _marqueeActive = false;
@@ -478,9 +481,10 @@ internal sealed partial class DwgCanvas : Control
         DrawHandleMouseMove(e);
         GripHandleMouseMove(e);
         MoveHandleMouseMove(e);
+        RotateHandleMouseMove(e);
         MeasureHandleMouseMove(e);
-        if ((_crosshair || _measureActive || _moveActive || _gripDragging || _drawKind is not null)
-            && _mouseInside) Invalidate();
+        if ((_crosshair || _measureActive || _moveActive || _rotateActive || _gripDragging
+             || _drawKind is not null) && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -604,6 +608,7 @@ internal sealed partial class DwgCanvas : Control
             if (DrawHandleEscape()) return true;
             if (GripHandleEscape()) return true;
             if (MoveHandleEscape()) return true;
+            if (RotateHandleEscape()) return true;
             if (MeasureHandleEscape()) return true;
             if (_marqueeActive || _marqueePending)
             {

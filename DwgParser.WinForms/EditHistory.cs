@@ -193,6 +193,50 @@ internal sealed class MoveEditUnit : EditUnit
 }
 
 /// <summary>
+/// 旋转单元：只存基点与角度，撤销传反角——旋转是刚体变换，反角即精确复原，
+/// 与 MOVE 一样不存坐标快照，免得撤销栈为每个顶点留一份旧坐标。
+/// </summary>
+internal sealed class RotateEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly double _bx;
+    private readonly double _by;
+    private readonly double _angle;
+
+    public RotateEditUnit(double bx, double by, double angle)
+    {
+        _bx = bx;
+        _by = by;
+        _angle = angle;
+    }
+
+    public override string Label => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+        "旋转 {0} 个实体（{1:0.##} 度，基点 {2:0.###}, {3:0.###}）",
+        _entities.Count, _angle * 180.0 / Math.PI, _bx, _by);
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(DwgEntity entity)
+    {
+        if (!EntityRotate.CanRotate(entity)) return false;
+        _entities.Add(entity);
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        double angle = undo ? -_angle : _angle;
+        foreach (var e in _entities)
+        {
+            EntityRotate.TryRotate(e, _bx, _by, angle);
+            scene.InvalidateBounds(e);
+        }
+
+        scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
 /// 新增实体单元（COPY 的副本、LINE/CIRCLE/ARC 画出的对象共用）。
 /// 新对象按「追加到末尾」的索引登记：撤销按索引降序移除、重做按索引升序插回，
 /// 与 ERASE 共用同一套索引语义——不必为「新增」另发明一套增删协议。

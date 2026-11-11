@@ -162,6 +162,8 @@ internal sealed partial class MainForm
         move.Click += (_, _) => BeginMove();
         var copy = new ToolStripMenuItem("复制选中对象") { ShortcutKeyDisplayString = "CO" };
         copy.Click += (_, _) => BeginCopy();
+        var rotate = new ToolStripMenuItem("旋转选中对象") { ShortcutKeyDisplayString = "RO" };
+        rotate.Click += (_, _) => BeginRotate();
 
         edit.DropDownOpening += (_, _) =>
         {
@@ -169,10 +171,12 @@ internal sealed partial class MainForm
             erase.Enabled = has;
             move.Enabled = has;
             copy.Enabled = has;
+            rotate.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(move);
         edit.DropDownItems.Add(copy);
+        edit.DropDownItems.Add(rotate);
         edit.DropDownItems.Add(erase);
 
         var draw = new ToolStripMenuItem("绘图(&D)");
@@ -251,6 +255,12 @@ internal sealed partial class MainForm
         };
         _btnMeasure.CheckedChanged += (_, _) =>
         {
+            if (_btnMeasure.Checked)
+            {
+                // 测距与平移/旋转互斥：三者都靠左键取点，同开会让点击落到先注册的那一个
+                _canvas.RotateActive = false;
+                _canvas.MoveActive = false;
+            }
             _canvas.MeasureActive = _btnMeasure.Checked;
             _statusCursor.Text = _btnMeasure.Checked
                 ? "测距：指定第一点（Esc 退出）"

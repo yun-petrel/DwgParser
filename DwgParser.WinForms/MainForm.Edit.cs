@@ -356,6 +356,112 @@ internal sealed partial class MainForm
             + "（Ctrl+Z 可撤销）";
     }
 
+    private List<DwgEntity>? _rotateTargets;
+    private int _rotateLocked;
+    private int _rotateUnsupported;
+
+    /// <summary>
+    /// 旋转选中实体（AutoCAD ROTATE）。与 MOVE/COPY 同一套两点取点框架，只是第二点取的是方向而非位移：
+    /// 旋转角 = 「基点 → 光标」的极角，参照方向视为 0 度，与 AutoCAD 默认行为一致。
+    /// </summary>
+    private void BeginRotate()
+    {
+        const string cmd = "ROTATE";
+        if (_scene == null)
+        {
+            _statusCursor.Text = $"{cmd}：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = $"{cmd}：请先选择对象";
+            return;
+        }
+
+        var targets = new List<DwgEntity>();
+        int locked = 0, unsupported = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            if (!EntityRotate.CanRotate(e)) { unsupported++; continue; }
+            targets.Add(e);
+        }
+
+        if (targets.Count == 0)
+        {
+            _statusCursor.Text = locked > 0
+                ? $"{cmd}：{locked} 个对象位于锁定层，不可旋转"
+                : $"{cmd}：选中的 {unsupported} 个对象类型暂不支持旋转";
+            return;
+        }
+
+        _rotateTargets = targets;
+        _rotateLocked = locked;
+        _rotateUnsupported = unsupported;
+
+        _btnMeasure.Checked = false;   // 取点语义互斥
+        _canvas.MoveActive = false;    // 平移与旋转不能同时吃左键
+        _canvas.RotateActive = true;
+        _statusCursor.Text = $"{cmd}：指定基点（{targets.Count} 个对象"
+            + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
+            + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
+            + "；Esc 取消）";
+    }
+
+    private void CompleteRotate(Vec2 basePoint, double angle)
+    {
+        var targets = _rotateTargets;
+        int locked = _rotateLocked;
+        int unsupported = _rotateUnsupported;
+        _rotateTargets = null;
+        _rotateLocked = 0;
+        _rotateUnsupported = 0;
+
+        if (_scene == null || targets is not { Count: > 0 }) return;
+
+        if (angle == 0)
+        {
+            _statusCursor.Text = "ROTATE：旋转角为零，未做改动";
+            return;
+        }
+
+        var unit = new RotateEditUnit(basePoint.X, basePoint.Y, angle);
+        foreach (var e in targets) unit.Record(e);
+        if (unit.Affected.Count == 0)
+        {
+            _statusCursor.Text = "ROTATE：没有可旋转的对象";
+            return;
+        }
+
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        var affected = unit.Affected;
+        _canvas.SelectEntities(affected, false);
+        _canvas.InvalidateRender();
+        foreach (var e in affected) UpdateListRow(e);
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        string deg = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.##}", angle * 180.0 / Math.PI);
+        _statusCursor.Text = $"ROTATE：已旋转 {affected.Count} 个实体（{deg} 度，基点 "
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.###}, {1:0.###}", basePoint.X, basePoint.Y)
+            + "）"
+            + (unsupported > 0 ? $"，跳过不支持 {unsupported} 个" : "")
+            + (locked > 0 ? $"，跳过锁定层 {locked} 个" : "")
+            + "（Ctrl+Z 可撤销）";
+    }
+
+    /// <summary>Esc 退出旋转取点：丢掉待旋转集合，避免下次点选误用旧目标。</summary>
+    private void CancelRotate()
+    {
+        _rotateTargets = null;
+        _rotateLocked = 0;
+        _rotateUnsupported = 0;
+        _statusCursor.Text = "ROTATE：已取消";
+    }
+
     /// <summary>Esc 退出取点模式时由画布回调：丢掉待处理集合，避免下一次点选误用旧目标。</summary>
     private void CancelTransform()
     {
