@@ -364,6 +364,67 @@ internal sealed class AppendEditUnit : EditUnit
 }
 
 /// <summary>
+/// 复合单元：把一条命令里的多个动作合成一个撤销步。典型场景是 MIRROR 勾选「删除源对象」——
+/// 语义上是「新建镜像副本」+「删除源」两件事，但用户心里的撤销步只有一个。
+///
+/// 撤销按逆序、重放按正序：顺序反了会让删除先于恢复执行，源实体在中间态里既不在集合里
+/// 也不在恢复列表里。任一子单元声明结构变更即整体按结构变更处理（列表必须整表重建）。
+/// </summary>
+internal sealed class CompositeEditUnit : EditUnit
+{
+    private readonly List<EditUnit> _units = new();
+    private readonly string _label;
+    private List<DwgEntity>? _affected;
+
+    public CompositeEditUnit(string label) => _label = label;
+
+    public override string Label => $"{_label}（{_units.Count} 步）";
+
+    /// <summary>各子单元 Affected 的并集（按引用去重）；缓存一次，免得每次刷列表都重算。</summary>
+    public override IReadOnlyList<DwgEntity> Affected
+    {
+        get
+        {
+            if (_affected != null) return _affected;
+
+            var seen = new HashSet<DwgEntity>();
+            var list = new List<DwgEntity>();
+            foreach (var unit in _units)
+            {
+                foreach (var e in unit.Affected)
+                    if (seen.Add(e)) list.Add(e);
+            }
+            _affected = list;
+            return list;
+        }
+    }
+
+    public override bool StructuralChange
+    {
+        get
+        {
+            foreach (var unit in _units)
+                if (unit.StructuralChange) return true;
+            return false;
+        }
+    }
+
+    public void Add(EditUnit unit) => _units.Add(unit);
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        if (undo)
+        {
+            for (int i = _units.Count - 1; i >= 0; i--) _units[i].Apply(scene, true);
+        }
+        else
+        {
+            foreach (var unit in _units) unit.Apply(scene, false);
+        }
+    }
+}
+
+/// <summary>
 /// 夹点拖动单元（GRIP）。记录每个被拖夹点的旧/新世界坐标，撤销写回旧点、重做写回新点。
 /// 用坐标快照而不是「反算位移」：同一单元里可以混着不同语义的夹点——线端点是拉伸一端、
 /// 圆/弧是移圆心、多段线是挪单个顶点，位移在这些场景里含义各不相同。
