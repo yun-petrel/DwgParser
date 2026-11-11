@@ -216,6 +216,12 @@ internal sealed partial class MainForm
                 BeginMove();
                 break;
 
+            case "CO":
+            case "CP":
+            case "COPY":
+                BeginCopy();
+                break;
+
             case "LAYISO":
                 if (!RequireSelection(cmd)) return;
                 IsolateSelectionLayer();

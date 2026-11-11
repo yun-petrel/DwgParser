@@ -193,6 +193,48 @@ internal sealed class MoveEditUnit : EditUnit
 }
 
 /// <summary>
+/// 复制单元（COPY）。副本按「追加到末尾」的索引登记：撤销按索引降序移除、
+/// 重做按索引升序插回，与 ERASE 共用同一套索引语义——不必为「新增」另发明一套增删协议。
+/// 不存副本的坐标快照：几何在克隆时已按位移定死，重放只需挪动集合成员。
+/// </summary>
+internal sealed class CopyEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _created = new();
+    private readonly List<int> _indices = new();
+    private readonly double _dx;
+    private readonly double _dy;
+
+    public CopyEditUnit(double dx, double dy)
+    {
+        _dx = dx;
+        _dy = dy;
+    }
+
+    public override string Label =>
+        $"复制 {_created.Count} 个实体（ΔX = {_dx:0.###}, ΔY = {_dy:0.###}）";
+
+    public override IReadOnlyList<DwgEntity> Affected => _created;
+
+    /// <summary>增删了实体，撤销/重做必须整表重建列表。</summary>
+    public override bool StructuralChange => true;
+
+    /// <summary>登记一个副本及其落位索引（调用方按追加顺序递增）。</summary>
+    public void Record(int index, DwgEntity created)
+    {
+        _indices.Add(index);
+        _created.Add(created);
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        if (undo) scene.RemoveEntities(_created);
+        else scene.RestoreEntities(_created, _indices);
+
+        foreach (var e in _created) scene.InvalidateBounds(e);
+    }
+}
+
+/// <summary>
 /// 撤销/重做双栈。新编辑一律清空重做链（与 AutoCAD 行为一致：撤销后再改一次，
 /// 原来的重做分支就作废）。
 /// </summary>

@@ -39,6 +39,12 @@ internal sealed partial class DwgCanvas
         }
     }
 
+    /// <summary>
+    /// 复制模式标记：COPY 与 MOVE 共用同一套两点取点，只是落点后原对象留下。
+    /// 仅影响覆盖层文案（COPY 而不是位移提示的裸读数），不改变交互。
+    /// </summary>
+    public bool MovePreviewCopy { get; set; }
+
     private bool MoveHandleMouseDown(MouseEventArgs e)
     {
         if (!_moveActive || e.Button != MouseButtons.Left || _scene == null) return false;
@@ -115,6 +121,7 @@ internal sealed partial class DwgCanvas
         using var dash = new Pen(Color.FromArgb(200, 120, 200, 255), 1f) { DashStyle = DashStyle.Dash };
         g.DrawLine(dash, s0, s1);
         DrawLabel(g, s1.X + 10, s1.Y - 26, string.Format(CultureInfo.InvariantCulture,
-            "ΔX = {0:0.###}  ΔY = {1:0.###}", cur.X - basePoint.X, cur.Y - basePoint.Y));
+            "{0}ΔX = {1:0.###}  ΔY = {2:0.###}",
+            MovePreviewCopy ? "COPY  " : "", cur.X - basePoint.X, cur.Y - basePoint.Y));
     }
 }

@@ -1,3 +1,4 @@
+// AI生成
 ﻿using DwgParser.Core.Render;
 
 namespace DwgParser.Core.Objects;
@@ -154,6 +155,128 @@ public class DwgEntity : EntityBase, IEntity
 
     public short TableRows { get => TableGeo.TableRows; set => TableGeo.TableRows = value; }
     public short TableColumns { get => TableGeo.TableColumns; set => TableGeo.TableColumns = value; }
+
+    /// <summary>
+    /// 深拷贝本实体（COPY 用）。MemberwiseClone 只复制引用，几何记录与点集都是引用类型，
+    /// 不换新实例的话副本与原体共用同一份几何——"复制"就退化成"又一次移动"。
+    /// 句柄沿用源对象的 Handle：前端拷贝不写回 DWG，句柄只用于显示与关联查询，重复无副作用。
+    /// </summary>
+    public DwgEntity Clone()
+    {
+        var c = (DwgEntity)MemberwiseClone();
+
+        if (_lineGeo is { } line)
+        {
+            c._lineGeo = new LineGeometry
+            {
+                Start = line.Start, End = line.End,
+                StartZ = line.StartZ, EndZ = line.EndZ
+            };
+        }
+
+        if (_radialGeo is { } radial)
+        {
+            c._radialGeo = new RadialGeometry
+            {
+                Center = radial.Center, Radius = radial.Radius,
+                StartAngle = radial.StartAngle, EndAngle = radial.EndAngle
+            };
+        }
+
+        if (_polyGeo is { } poly)
+        {
+            var g = new PolylineGeometry
+            {
+                ConstantWidth = poly.ConstantWidth,
+                Closed = poly.Closed,
+                PlineGen = poly.PlineGen
+            };
+            g.Points.AddRange(poly.Points);
+            g.Bulges.AddRange(poly.Bulges);
+            g.VertexStartWidths.AddRange(poly.VertexStartWidths);
+            g.VertexEndWidths.AddRange(poly.VertexEndWidths);
+            c._polyGeo = g;
+        }
+
+        if (_cornersGeo is { } corners)
+        {
+            var g = new CornersGeometry { SolidFill = corners.SolidFill };
+            g.Corners.AddRange(corners.Corners);
+            c._cornersGeo = g;
+        }
+
+        if (_textGeo is { } t)
+        {
+            c._textGeo = new TextGeometry
+            {
+                TextValue = t.TextValue, Tag = t.Tag, Prompt = t.Prompt,
+                AttFlags = t.AttFlags, AttFieldLength = t.AttFieldLength,
+                AttIsLockedInBlock = t.AttIsLockedInBlock,
+                AttKeepDuplicateRecords = t.AttKeepDuplicateRecords,
+                AttMTextType = t.AttMTextType, TextAttachment = t.TextAttachment,
+                RectWidth = t.RectWidth, RectHeight = t.RectHeight,
+                LineSpacingStyle = t.LineSpacingStyle, LineSpacingFactor = t.LineSpacingFactor,
+                AlignmentPoint = t.AlignmentPoint, ObliqueAngle = t.ObliqueAngle,
+                TextGenerationFlags = t.TextGenerationFlags,
+                HorizMode = t.HorizMode, VertMode = t.VertMode,
+                TextStyleHandle = t.TextStyleHandle
+            };
+        }
+
+        if (_dimGeo is { } d)
+        {
+            c._dimGeo = new DimensionGeometry
+            {
+                Measurement = d.Measurement, DimTextMid = d.DimTextMid,
+                DimXLine1 = d.DimXLine1, DimXLine2 = d.DimXLine2,
+                DimDefPoint = d.DimDefPoint, DimDefPoint2 = d.DimDefPoint2,
+                DimLinePoint = d.DimLinePoint, DimCenter = d.DimCenter,
+                DimBlockHandle = d.DimBlockHandle, DimStyleHandle = d.DimStyleHandle,
+                DimSubtype = d.DimSubtype, DimTextRotation = d.DimTextRotation,
+                DimLineRotation = d.DimLineRotation
+            };
+        }
+
+        if (_tableGeo is { } tb)
+            c._tableGeo = new TableGeometry { TableRows = tb.TableRows, TableColumns = tb.TableColumns };
+
+        if (_insertGeo is { } ins)
+        {
+            c._insertGeo = new InsertGeometry
+            {
+                BlockHeaderHandle = ins.BlockHeaderHandle, HasAttributes = ins.HasAttributes,
+                ScaleX = ins.ScaleX, ScaleY = ins.ScaleY, ScaleZ = ins.ScaleZ
+            };
+        }
+
+        if (_leaderGeo is { } ld)
+        {
+            c._leaderGeo = new LeaderGeometry
+            {
+                Dir = ld.Dir, ArrowheadOn = ld.ArrowheadOn, ArrowheadType = ld.ArrowheadType
+            };
+        }
+
+        if (_viewportGeo is { } vp)
+        {
+            c._viewportGeo = new ViewportGeometry
+            {
+                VportWidth = vp.VportWidth, VportViewCenter = vp.VportViewCenter,
+                VportViewSize = vp.VportViewSize, VportTwist = vp.VportTwist,
+                VportSnapAngle = vp.VportSnapAngle, VportViewDirection = vp.VportViewDirection,
+                VportFrontClipZ = vp.VportFrontClipZ, VportBackClipZ = vp.VportBackClipZ,
+                VportViewTarget = vp.VportViewTarget
+            };
+        }
+
+        if (AcisData is { } bytes) c.AcisData = (byte[])bytes.Clone();
+        if (AcisVertices is { } verts) c.AcisVertices = (Vec3[])verts.Clone();
+
+        // 样条的节点/权重/拟合点是派生类自己的只读集合，浅拷贝会共享同一份 List
+        if (this is SplineEntity src && c is SplineEntity dst) dst.CopySplineListsFrom(src);
+
+        return c;
+    }
 
     public string ToSvg(RenderContext ctx, Matrix transform)
         => EntityRenderRegistry.TryRenderSvg(this, ctx, transform) ?? WriteSvg(ctx, transform);

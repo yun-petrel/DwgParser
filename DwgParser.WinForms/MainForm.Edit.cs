@@ -228,24 +228,32 @@ internal sealed partial class MainForm
             + "（Ctrl+Z 可撤销）";
     }
 
-    private List<DwgEntity>? _moveTargets;
-    private int _moveLocked;
-    private int _moveUnsupported;
+    private List<DwgEntity>? _transformTargets;
+    private bool _transformCopy;
+    private int _transformLocked;
+    private int _transformUnsupported;
+
+    /// <summary>移动选中实体（AutoCAD MOVE）。</summary>
+    private void BeginMove() => BeginTransform(copy: false);
+
+    /// <summary>复制选中实体（AutoCAD COPY）：同一套两点取点，落点后副本留下、原对象不动。</summary>
+    private void BeginCopy() => BeginTransform(copy: true);
 
     /// <summary>
-    /// 移动选中实体（AutoCAD MOVE）：先筛出可平移对象，锁定层与不支持的族跳过并报数，
+    /// MOVE/COPY 共用入口：先筛出可平移对象（锁定层与不支持的族跳过并报数），
     /// 再进入画布两点取点。与测距互斥——同一时刻只能有一种取点语义。
     /// </summary>
-    private void BeginMove()
+    private void BeginTransform(bool copy)
     {
+        string cmd = copy ? "COPY" : "MOVE";
         if (_scene == null)
         {
-            _statusCursor.Text = "MOVE：当前没有打开的图纸";
+            _statusCursor.Text = $"{cmd}：当前没有打开的图纸";
             return;
         }
         if (_canvas.SelectionCount == 0)
         {
-            _statusCursor.Text = "MOVE：请先选择对象";
+            _statusCursor.Text = $"{cmd}：请先选择对象";
             return;
         }
 
@@ -261,67 +269,100 @@ internal sealed partial class MainForm
         if (targets.Count == 0)
         {
             _statusCursor.Text = locked > 0
-                ? $"MOVE：{locked} 个对象位于锁定层，不可移动"
-                : $"MOVE：选中的 {unsupported} 个对象类型暂不支持平移";
+                ? $"{cmd}：{locked} 个对象位于锁定层，不可{(copy ? "复制" : "移动")}"
+                : $"{cmd}：选中的 {unsupported} 个对象类型暂不支持平移";
             return;
         }
 
-        _moveTargets = targets;
-        _moveLocked = locked;
-        _moveUnsupported = unsupported;
+        _transformTargets = targets;
+        _transformCopy = copy;
+        _transformLocked = locked;
+        _transformUnsupported = unsupported;
 
         _btnMeasure.Checked = false; // 先退出测距，避免两套取点叠加
+        _canvas.MovePreviewCopy = copy;
         _canvas.MoveActive = true;
-        _statusCursor.Text = $"MOVE：指定基点（{targets.Count} 个对象"
+        _statusCursor.Text = $"{cmd}：指定基点（{targets.Count} 个对象"
             + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
             + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
             + "；Esc 取消）";
     }
 
-    private void CompleteMove(Vec2 basePoint, Vec2 target)
+    private void CompleteTransform(Vec2 basePoint, Vec2 target)
     {
-        var targets = _moveTargets;
-        int locked = _moveLocked;
-        int unsupported = _moveUnsupported;
-        _moveTargets = null;
+        var targets = _transformTargets;
+        bool copy = _transformCopy;
+        int locked = _transformLocked;
+        int unsupported = _transformUnsupported;
+        _transformTargets = null;
 
         if (_scene == null || targets is not { Count: > 0 }) return;
 
+        string cmd = copy ? "COPY" : "MOVE";
         double dx = target.X - basePoint.X;
         double dy = target.Y - basePoint.Y;
         if (dx == 0 && dy == 0)
         {
-            _statusCursor.Text = "MOVE：位移为零，未做改动";
+            _statusCursor.Text = $"{cmd}：位移为零，未做改动";
             return;
         }
 
-        var unit = new MoveEditUnit(dx, dy);
-        foreach (var e in targets) unit.Record(e);
-        unit.Apply(_scene, undo: false);
+        EditUnit unit;
+        IReadOnlyList<DwgEntity> affected;
+        if (copy)
+        {
+            // 副本先克隆再平移；落位索引取「当前末尾 + 序号」，撤销按降序移除即回到原状
+            int baseIndex = _scene.AllEntities.Count;
+            var created = new List<DwgEntity>(targets.Count);
+            var copyUnit = new CopyEditUnit(dx, dy);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var clone = targets[i].Clone();
+                EntityMove.TryTranslate(clone, dx, dy);
+                created.Add(clone);
+                copyUnit.Record(baseIndex + i, clone);
+            }
+            copyUnit.Apply(_scene, undo: false);
+            unit = copyUnit;
+            affected = created;
+        }
+        else
+        {
+            var moveUnit = new MoveEditUnit(dx, dy);
+            foreach (var e in targets) moveUnit.Record(e);
+            moveUnit.Apply(_scene, undo: false);
+            unit = moveUnit;
+            affected = targets;
+        }
+
         _editHistory.Push(unit);
 
-        _canvas.SelectEntities(targets, false);
+        // COPY 把选择集换成副本（AutoCAD 松手后新对象即当前选择），MOVE 保持原选择
+        _canvas.SelectEntities(affected, false);
         _canvas.InvalidateRender();
-        foreach (var e in targets) UpdateListRow(e);
+        if (copy) RefreshEntityList();
+        else foreach (var e in affected) UpdateListRow(e);
         RefreshProperties();
         RefreshStatus();
         UpdateEditMenuState();
 
         string delta = string.Format(System.Globalization.CultureInfo.InvariantCulture,
             "ΔX = {0:0.###}, ΔY = {1:0.###}", dx, dy);
-        _statusCursor.Text = $"MOVE：已移动 {targets.Count} 个实体（{delta}）"
+        _statusCursor.Text = $"{cmd}：已{(copy ? "复制" : "移动")} {affected.Count} 个实体（{delta}）"
             + (unsupported > 0 ? $"，跳过不支持 {unsupported} 个" : "")
             + (locked > 0 ? $"，跳过锁定层 {locked} 个" : "")
             + "（Ctrl+Z 可撤销）";
     }
 
-    /// <summary>Esc 退出移动模式时由画布回调：丢掉待移动集合，避免下一次点选误用旧目标。</summary>
-    private void CancelMove()
+    /// <summary>Esc 退出取点模式时由画布回调：丢掉待处理集合，避免下一次点选误用旧目标。</summary>
+    private void CancelTransform()
     {
-        _moveTargets = null;
-        _moveLocked = 0;
-        _moveUnsupported = 0;
-        _statusCursor.Text = "MOVE：已取消";
+        string cmd = _transformCopy ? "COPY" : "MOVE";
+        _transformCopy = false;
+        _transformTargets = null;
+        _transformLocked = 0;
+        _transformUnsupported = 0;
+        _statusCursor.Text = $"{cmd}：已取消";
     }
 
     /// <summary>换图时清栈：旧图的实体引用不能留到新图里。</summary>

@@ -1,3 +1,4 @@
+// AI生成
 using DwgParser.Core.IO;
 using DwgParser.Core.Render;
 
@@ -24,9 +25,9 @@ public abstract class SplineEntity : DwgEntity, ISpline
 
     public double CtrlTol { get; protected set; }
 
-    public List<double> Knots { get; } = new();
+    public List<double> Knots { get; private set; } = new();
 
-    public List<double> Weights { get; } = new();
+    public List<double> Weights { get; private set; } = new();
 
     public int KnotCount => Knots.Count;
 
@@ -36,7 +37,19 @@ public abstract class SplineEntity : DwgEntity, ISpline
 
     public (double X, double Y, double Z) EndTangent { get; protected set; }
 
-    public List<(double X, double Y, double Z)> FitPoints { get; } = new();
+    public List<(double X, double Y, double Z)> FitPoints { get; private set; } = new();
+
+    /// <summary>
+    /// 把另一条样条的节点/权重/拟合点换成独立副本（Clone 用）。
+    /// 这三个集合对外只读，浅拷贝后两条样条会共享同一个 List，改一条另一条跟着变；
+    /// 控制点走 DwgEntity.Clone 里的 PolylineGeometry 深拷贝，此处不再动。
+    /// </summary>
+    internal void CopySplineListsFrom(SplineEntity src)
+    {
+        Knots = new List<double>(src.Knots);
+        Weights = new List<double>(src.Weights);
+        FitPoints = new List<(double X, double Y, double Z)>(src.FitPoints);
+    }
 
     public bool IsNurbsBranch { get; protected set; }
 

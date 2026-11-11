@@ -157,18 +157,22 @@ internal sealed partial class MainForm
         var erase = new ToolStripMenuItem("删除选中对象") { ShortcutKeyDisplayString = "Del" };
         erase.Click += (_, _) => EraseSelection();
 
-        // 同理：M 只由命令栏/ProcessCmdKey 派发，菜单项仅作可发现入口
+        // 同理：M/CO 只由命令栏/ProcessCmdKey 派发，菜单项仅作可发现入口
         var move = new ToolStripMenuItem("移动选中对象") { ShortcutKeyDisplayString = "M" };
         move.Click += (_, _) => BeginMove();
+        var copy = new ToolStripMenuItem("复制选中对象") { ShortcutKeyDisplayString = "CO" };
+        copy.Click += (_, _) => BeginCopy();
 
         edit.DropDownOpening += (_, _) =>
         {
             bool has = _canvas.SelectionCount > 0;
             erase.Enabled = has;
             move.Enabled = has;
+            copy.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(move);
+        edit.DropDownItems.Add(copy);
         edit.DropDownItems.Add(erase);
 
         var view = new ToolStripMenuItem("视图(&V)");

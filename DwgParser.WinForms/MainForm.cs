@@ -82,8 +82,8 @@ internal sealed partial class MainForm : Form
     {
         _canvas.SelectionChanged += (_, _) => OnSelectionChanged();
         _canvas.MeasureReport += (_, text) => _statusCursor.Text = text;
-        _canvas.MoveRequested += CompleteMove;
-        _canvas.MoveCancelled += CancelMove;
+        _canvas.MoveRequested += CompleteTransform;
+        _canvas.MoveCancelled += CancelTransform;
         _canvas.CursorMoved += OnCursorMoved;
         _canvas.ViewChanged += (_, _) => _statusView.Text = _canvas.View.Describe();
 
