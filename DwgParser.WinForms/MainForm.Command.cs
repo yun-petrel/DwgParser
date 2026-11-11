@@ -211,6 +211,11 @@ internal sealed partial class MainForm
                 EraseSelection();
                 break;
 
+            case "M":
+            case "MOVE":
+                BeginMove();
+                break;
+
             case "LAYISO":
                 if (!RequireSelection(cmd)) return;
                 IsolateSelectionLayer();

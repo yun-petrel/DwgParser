@@ -148,6 +148,51 @@ internal sealed class EraseEditUnit : EditUnit
 }
 
 /// <summary>
+/// 移动单元（MOVE）。只记位移向量，撤销时反向平移——
+/// 浮点往返有极小误差，但前端编辑仅本会话有效、不写回 DWG，可接受；
+/// 每次重放都要清实体包围盒缓存，否则选择框/适应窗口会停在旧位置。
+/// </summary>
+internal sealed class MoveEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly double _dx;
+    private readonly double _dy;
+
+    public MoveEditUnit(double dx, double dy)
+    {
+        _dx = dx;
+        _dy = dy;
+    }
+
+    public override string Label =>
+        $"移动 {_entities.Count} 个实体（ΔX = {_dx:0.###}, ΔY = {_dy:0.###}）";
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(DwgEntity entity)
+    {
+        if (!EntityMove.CanTranslate(entity)) return false;
+        _entities.Add(entity);
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        double dx = undo ? -_dx : _dx;
+        double dy = undo ? -_dy : _dy;
+
+        foreach (var e in _entities)
+        {
+            EntityMove.TryTranslate(e, dx, dy);
+            scene.InvalidateBounds(e);
+        }
+
+        // 移动不改变可见性，但会改变可见包围盒：走一次重算让 Fit 用的是新位置
+        scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
 /// 撤销/重做双栈。新编辑一律清空重做链（与 AutoCAD 行为一致：撤销后再改一次，
 /// 原来的重做分支就作废）。
 /// </summary>

@@ -156,8 +156,19 @@ internal sealed partial class MainForm
         // 快捷键只由 ProcessCmdKey 派发（这里只显示 "Del"），避免菜单与窗体双路径重复触发
         var erase = new ToolStripMenuItem("删除选中对象") { ShortcutKeyDisplayString = "Del" };
         erase.Click += (_, _) => EraseSelection();
-        edit.DropDownOpening += (_, _) => erase.Enabled = _canvas.SelectionCount > 0;
+
+        // 同理：M 只由命令栏/ProcessCmdKey 派发，菜单项仅作可发现入口
+        var move = new ToolStripMenuItem("移动选中对象") { ShortcutKeyDisplayString = "M" };
+        move.Click += (_, _) => BeginMove();
+
+        edit.DropDownOpening += (_, _) =>
+        {
+            bool has = _canvas.SelectionCount > 0;
+            erase.Enabled = has;
+            move.Enabled = has;
+        };
         edit.DropDownItems.Add(new ToolStripSeparator());
+        edit.DropDownItems.Add(move);
         edit.DropDownItems.Add(erase);
 
         var view = new ToolStripMenuItem("视图(&V)");

@@ -28,6 +28,12 @@ Autodesk/ZWCAD 用户的操作习惯逐项落地：图层语义（开关/冻结/
   让撤销/重做整表重建实体列表（属性编辑仍逐行刷，避免大图卡顿）；`_present` 判存挡住
   「重做删除后又把已删对象选上」。入口：`E/ERASE/DEL/DELETE`、Delete 热键、编辑菜单；
   锁定层对象跳过并报数。验证：全量十二门 12/12 PASS（G1 0 警告 0 错误、G7 566/566、G12 570/570）。
+- **MOVE 两点平移（2026-11-11）**：`EntityMove` 按实体族改各自锚点（线/弧圆/多段线/文字/块参照/
+  点/椭圆/Solid·Trace/Spline），支持族白名单排除 Hatch/Table/MLeader/MLine/Tolerance/Viewport/
+  Region/Solid3d/Body（几何为块引用或边段，改锚点等于画错）与 Dimension（显示由匿名块决定）；
+  `DwgCanvas.Move` 两点取点（基点标记 + 橡皮筋虚线 + ΔX/ΔY 读数，共用 SnapEngine），
+  `MoveEditUnit` 以反向平移撤销（前端编辑不写回，不做坐标快照）。入口：`M/MOVE`、编辑菜单。
+  验证：全量十二门 12/12 PASS（G1 0 警告 0 错误、G7 566/566、G12 570/570）。
 
 ## 未解决项
 
@@ -35,4 +41,5 @@ Autodesk/ZWCAD 用户的操作习惯逐项落地：图层语义（开关/冻结/
 2. **MgF2→AC1015 HATCH 17C9A 源侧缺陷**：polyline path bulge BD 消费位偏移，同版本 reload
    亦报错，测试断言已放宽为 `after.Errors <= before.Errors`。
 3. **跨 R2007 边界的渐变名集中字符串流**：逻辑层已验，缺真实 DWG 复核。
-4. **命令栏覆盖有限**：已支持属性编辑、图层语义、ERASE（含撤销原位恢复）；绘制与夹点编辑未实现。
+4. **命令栏覆盖有限**：已支持属性编辑、图层语义、ERASE（含撤销原位恢复）、MOVE（两点平移）；
+   绘制类（LINE/CIRCLE/ARC）与夹点编辑未实现。

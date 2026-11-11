@@ -228,6 +228,102 @@ internal sealed partial class MainForm
             + "（Ctrl+Z 可撤销）";
     }
 
+    private List<DwgEntity>? _moveTargets;
+    private int _moveLocked;
+    private int _moveUnsupported;
+
+    /// <summary>
+    /// 移动选中实体（AutoCAD MOVE）：先筛出可平移对象，锁定层与不支持的族跳过并报数，
+    /// 再进入画布两点取点。与测距互斥——同一时刻只能有一种取点语义。
+    /// </summary>
+    private void BeginMove()
+    {
+        if (_scene == null)
+        {
+            _statusCursor.Text = "MOVE：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "MOVE：请先选择对象";
+            return;
+        }
+
+        var targets = new List<DwgEntity>();
+        int locked = 0, unsupported = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            if (!EntityMove.CanTranslate(e)) { unsupported++; continue; }
+            targets.Add(e);
+        }
+
+        if (targets.Count == 0)
+        {
+            _statusCursor.Text = locked > 0
+                ? $"MOVE：{locked} 个对象位于锁定层，不可移动"
+                : $"MOVE：选中的 {unsupported} 个对象类型暂不支持平移";
+            return;
+        }
+
+        _moveTargets = targets;
+        _moveLocked = locked;
+        _moveUnsupported = unsupported;
+
+        _btnMeasure.Checked = false; // 先退出测距，避免两套取点叠加
+        _canvas.MoveActive = true;
+        _statusCursor.Text = $"MOVE：指定基点（{targets.Count} 个对象"
+            + (unsupported > 0 ? $"，{unsupported} 个类型不支持已跳过" : "")
+            + (locked > 0 ? $"，{locked} 个锁定已跳过" : "")
+            + "；Esc 取消）";
+    }
+
+    private void CompleteMove(Vec2 basePoint, Vec2 target)
+    {
+        var targets = _moveTargets;
+        int locked = _moveLocked;
+        int unsupported = _moveUnsupported;
+        _moveTargets = null;
+
+        if (_scene == null || targets is not { Count: > 0 }) return;
+
+        double dx = target.X - basePoint.X;
+        double dy = target.Y - basePoint.Y;
+        if (dx == 0 && dy == 0)
+        {
+            _statusCursor.Text = "MOVE：位移为零，未做改动";
+            return;
+        }
+
+        var unit = new MoveEditUnit(dx, dy);
+        foreach (var e in targets) unit.Record(e);
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        _canvas.SelectEntities(targets, false);
+        _canvas.InvalidateRender();
+        foreach (var e in targets) UpdateListRow(e);
+        RefreshProperties();
+        RefreshStatus();
+        UpdateEditMenuState();
+
+        string delta = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "ΔX = {0:0.###}, ΔY = {1:0.###}", dx, dy);
+        _statusCursor.Text = $"MOVE：已移动 {targets.Count} 个实体（{delta}）"
+            + (unsupported > 0 ? $"，跳过不支持 {unsupported} 个" : "")
+            + (locked > 0 ? $"，跳过锁定层 {locked} 个" : "")
+            + "（Ctrl+Z 可撤销）";
+    }
+
+    /// <summary>Esc 退出移动模式时由画布回调：丢掉待移动集合，避免下一次点选误用旧目标。</summary>
+    private void CancelMove()
+    {
+        _moveTargets = null;
+        _moveLocked = 0;
+        _moveUnsupported = 0;
+        _statusCursor.Text = "MOVE：已取消";
+    }
+
     /// <summary>换图时清栈：旧图的实体引用不能留到新图里。</summary>
     private void ResetEditHistory()
     {
