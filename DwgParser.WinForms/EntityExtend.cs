@@ -17,19 +17,27 @@ namespace DwgParser.WinForms;
 /// 只在延长线上向前找（s &gt; 0），不回头；圆弧要求延伸量与自身扫角之和小于整圈，
 /// 否则「延伸」会变成一个圆，那已经不是同一类对象了，直接拒绝。
 /// </summary>
-internal static class EntityExtend
+internal static partial class EntityExtend
 {
     private const double Eps = 1e-9;
 
     /// <summary>可延伸的目标族。圆没有端点，射线/构造线无界，一律排除。</summary>
     public static bool CanExtend(DwgEntity entity) => entity.Kind is
-        DwgEntityType.Line or DwgEntityType.Arc;
+        DwgEntityType.Line or DwgEntityType.Arc
+        or DwgEntityType.LwPolyline or DwgEntityType.Polyline2D;
 
     /// <summary>
     /// 延伸结果：<see cref="AtStart"/> 表示改的是起点端（直线起点 / 圆弧起始角），
     /// <see cref="Point"/> 是直线的新端点，<see cref="Angle"/> 是圆弧的新角度（弧度）。
     /// </summary>
-    public readonly record struct Outcome(bool AtStart, Vec2 Point, double Angle, double Amount);
+    /// <remarks>
+    /// 多段线追加三个字段：<see cref="VertexIndex"/> 是待改顶点下标，<see cref="BulgeIndex"/> 是凸度下标
+    /// （开放多段线的末段顶点下标比凸度下标大 1，不能混用），<see cref="Bulge"/> 是新凸度，
+    /// <see cref="double.NaN"/> 表示该段是直线、凸度不改。
+    /// </remarks>
+    public readonly record struct Outcome(
+        bool AtStart, Vec2 Point, double Angle, double Amount,
+        int VertexIndex = -1, int BulgeIndex = -1, double Bulge = double.NaN);
 
     public static bool TryExtend(
         DwgEntity target, Vec2 pick, IReadOnlyList<DwgEntity> boundaries,
@@ -40,9 +48,12 @@ internal static class EntityExtend
 
         if (!CanExtend(target))
         {
-            reason = "延伸仅支持直线、圆弧";
+            reason = "延伸仅支持直线、圆弧、多段线";
             return false;
         }
+
+        if (target.Kind is DwgEntityType.LwPolyline or DwgEntityType.Polyline2D)
+            return ExtendPolyline(target, pick, boundaries, out outcome, out reason);
 
         return target.Kind == DwgEntityType.Line
             ? ExtendLine(target, pick, boundaries, out outcome, out reason)

@@ -111,6 +111,28 @@ internal sealed partial class MainForm
             }
             unit = lineUnit;
         }
+        else if (target.Kind is DwgEntityType.LwPolyline or DwgEntityType.Polyline2D)
+        {
+            int vi = outcome.VertexIndex;
+            if (vi < 0 || vi >= target.Points.Count)
+            {
+                _statusCursor.Text = $"{cmd}：目标类型与延伸结果不匹配，未做改动";
+                return;
+            }
+
+            var oldPoint = target.Points[vi];
+            int bi = outcome.BulgeIndex;
+            double oldBulge = bi >= 0 && bi < target.Bulges.Count ? target.Bulges[bi] : 0.0;
+            double newBulge = double.IsNaN(outcome.Bulge) ? oldBulge : outcome.Bulge;
+
+            var polyUnit = new PolyVertexEditUnit();
+            if (!polyUnit.Record(target, vi, oldPoint, outcome.Point, bi, oldBulge, newBulge))
+            {
+                _statusCursor.Text = $"{cmd}：目标类型与延伸结果不匹配，未做改动";
+                return;
+            }
+            unit = polyUnit;
+        }
         else
         {
             double oldStart = target.StartAngle, oldEnd = target.EndAngle;

@@ -586,6 +586,57 @@ Ok(!DwgParser.WinForms.EntityTrim.TryTrim(trPl, new Vec2(2, 0), new List<DwgEnti
        out _, out string trWhy2) && trWhy2.Contains("没有交点"),
    "多段线与不相交的边界：拒绝而不是瞎删");
 
+Console.WriteLine("== 延伸几何（EntityExtend 多段线目标） ==");
+var exPl = new DwgEntity { Handle = 90, Kind = DwgEntityType.LwPolyline };
+exPl.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10) });
+exPl.Bulges.AddRange(new[] { 0.0, 0.0 });
+var exBdL = new DwgEntity { Handle = 91, Kind = DwgEntityType.Line, Start = new Vec2(-4, -5), End = new Vec2(-4, 5) };
+var exTop = new DwgEntity { Handle = 92, Kind = DwgEntityType.Line, Start = new Vec2(-5, 14), End = new Vec2(15, 14) };
+
+Ok(DwgParser.WinForms.EntityExtend.CanExtend(exPl), "多段线可作为延伸目标");
+
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exPl, new Vec2(1, 0), new List<DwgEntity> { exBdL },
+       out var exO1, out _)
+   && exO1.AtStart && exO1.VertexIndex == 0 && exO1.BulgeIndex == -1
+   && Math.Abs(exO1.Point.X + 4) < 1e-6 && Math.Abs(exO1.Point.Y) < 1e-9
+   && double.IsNaN(exO1.Bulge),
+   "多段线首段：沿反向延伸到边界，只改顶点不改凸度");
+
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exPl, new Vec2(10, 9), new List<DwgEntity> { exTop },
+       out var exO2, out _)
+   && !exO2.AtStart && exO2.VertexIndex == 2 && exO2.BulgeIndex == -1
+   && Math.Abs(exO2.Point.X - 10) < 1e-6 && Math.Abs(exO2.Point.Y - 14) < 1e-6,
+   "多段线末段：沿正向延伸到边界");
+
+var exMid = new DwgEntity { Handle = 96, Kind = DwgEntityType.LwPolyline };
+exMid.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10), new Vec2(0, 10) });
+exMid.Bulges.AddRange(new[] { 0.0, 0.0, 0.0 });
+Ok(!DwgParser.WinForms.EntityExtend.TryExtend(exMid, new Vec2(10, 5), new List<DwgEntity> { exTop },
+       out _, out string exWhyPl2) && exWhyPl2.Contains("两端"),
+   "多段线中段：没有可动端点，拒绝而不是猜方向");
+
+var exClosed = new DwgEntity { Handle = 93, Kind = DwgEntityType.LwPolyline, Closed = true };
+exClosed.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10), new Vec2(0, 10) });
+exClosed.Bulges.AddRange(new[] { 0.0, 0.0, 0.0, 0.0 });
+Ok(!DwgParser.WinForms.EntityExtend.TryExtend(exClosed, new Vec2(5, 0), new List<DwgEntity> { exTop },
+       out _, out string exWhyPl2Pl) && exWhyPl2Pl.Contains("闭合"),
+   "闭合多段线：无自由端点，拒绝");
+
+// 端段是四分之一圆弧（bulge=-0.4142 顺时针），圆心 (5,5) 半径 7.0711，末端在 135 度
+var exArcPl = new DwgEntity { Handle = 94, Kind = DwgEntityType.LwPolyline };
+exArcPl.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(0, 10) });
+exArcPl.Bulges.Add(0.0 - 0.4142135623730951);
+var exBdR = new DwgEntity { Handle = 95, Kind = DwgEntityType.Line, Start = new Vec2(10, -5), End = new Vec2(10, 20) };
+var exArcPick = new Vec2(
+    5 + 7.07106781186548 * Math.Cos(Math.PI * 5 / 6),
+    5 + 7.07106781186548 * Math.Sin(Math.PI * 5 / 6));
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exArcPl, exArcPick, new List<DwgEntity> { exBdR },
+       out var exO3, out _)
+   && !exO3.AtStart && exO3.VertexIndex == 1 && exO3.BulgeIndex == 0
+   && Math.Abs(exO3.Point.X - 10) < 1e-4 && Math.Abs(exO3.Point.Y - 10) < 1e-4
+   && Math.Abs(exO3.Bulge + 1.0) < 1e-4,
+   "多段线弧段末端：圆心不动、扫角外扩到边界，凸度按新扫角重算为半圆");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

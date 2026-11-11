@@ -500,6 +500,63 @@ internal sealed class ArcAngleEditUnit : EditUnit
 }
 
 /// <summary>
+/// 多段线顶点单元（POLYVERTEX）。延伸多段线的端段时，顶点坐标与凸度要**成对**改动：
+/// 弧段端点挪了，扫角就变了，凸度不跟着重算，这段弧的圆心会当场跳位。
+/// 因此不用 GripEditUnit（它只存坐标、不存凸度），单独记录「顶点旧/新坐标 + 凸度旧/新值」。
+/// <see cref="BulgeIndex"/> 允许为 -1：直线端段延伸只改坐标，凸度保持原值。
+/// </summary>
+internal sealed class PolyVertexEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly List<int> _vertexIndices = new();
+    private readonly List<int> _bulgeIndices = new();
+    private readonly List<Vec2> _oldPoints = new();
+    private readonly List<Vec2> _newPoints = new();
+    private readonly List<double> _oldBulges = new();
+    private readonly List<double> _newBulges = new();
+
+    public override string Label => $"多段线顶点 {_entities.Count} 处";
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(
+        DwgEntity entity, int vertexIndex, Vec2 oldPoint, Vec2 newPoint,
+        int bulgeIndex, double oldBulge, double newBulge)
+    {
+        if (entity.Kind is not (DwgEntityType.LwPolyline or DwgEntityType.Polyline2D)) return false;
+        if (vertexIndex < 0 || vertexIndex >= entity.Points.Count) return false;
+
+        _entities.Add(entity);
+        _vertexIndices.Add(vertexIndex);
+        _bulgeIndices.Add(bulgeIndex);
+        _oldPoints.Add(oldPoint);
+        _newPoints.Add(newPoint);
+        _oldBulges.Add(oldBulge);
+        _newBulges.Add(newBulge);
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        for (int i = 0; i < _entities.Count; i++)
+        {
+            var e = _entities[i];
+            int vi = _vertexIndices[i];
+            if (vi >= 0 && vi < e.Points.Count)
+                e.Points[vi] = undo ? _oldPoints[i] : _newPoints[i];
+
+            int bi = _bulgeIndices[i];
+            if (bi >= 0 && bi < e.Bulges.Count)
+                e.Bulges[bi] = undo ? _oldBulges[i] : _newBulges[i];
+
+            scene.InvalidateBounds(e);
+        }
+
+        scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
 /// 夹点拖动单元（GRIP）。记录每个被拖夹点的旧/新世界坐标，撤销写回旧点、重做写回新点。
 /// 用坐标快照而不是「反算位移」：同一单元里可以混着不同语义的夹点——线端点是拉伸一端、
 /// 圆/弧是移圆心、多段线是挪单个顶点，位移在这些场景里含义各不相同。

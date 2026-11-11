@@ -59,7 +59,9 @@ G12 610/610、G8 已知坏挂 0 项、G11 渲染哈希=基线）。
   （凸度按扫角拆分同口径）。
 - **EXTEND（2026-11-11）**：`EX/EXTEND` 单击哪端就长哪端，长到最近边界；边界集与折线化口径复用 TRIM
   （`EntityTrim.AppendSegments`）；只在延长线正向找、圆弧扫角不得凑满整圈；撤销走端点/角度快照
-  （`LineEndpointEditUnit` / 新增 `ArcAngleEditUnit`）；画布独立分片 `DwgCanvas.Extend.cs`。
+  （`LineEndpointEditUnit` / 新增 `ArcAngleEditUnit`）；画布独立分片 `DwgCanvas.Extend.cs`；
+  多段线目标只延伸首/末段（按段归属判定，不按 s 距离），直线段走射线、弧段保持圆心半径
+  只外扩扫角并按新扫角重算凸度，撤销用 `PolyVertexEditUnit`（顶点 + 凸度成对快照）。
 - **拉伸 STRETCH（2026-11-11）**：`S/STRETCH` 窗口两点（交叉语义）→ 基点 → 位移目标；
   **窗内夹点跟着走、窗外留住**，与 MOVE 的整条搬走分道；关键点复用 `EntityGrip` 夹点定义与写回，
   穿过窗口但无窗内夹点的按整体移动（真实相交判定，不用包围盒）；夹点位移 + 整体平移用
@@ -76,7 +78,7 @@ G12 610/610、G8 已知坏挂 0 项、G11 渲染哈希=基线）。
    求值走了 Core 的写侧补丁通道后发现前端改动既未登记到 `WriteSideEdits`、新对象也沿用源句柄，
    因此**不能**直接复用 `DwgConverter.Save` 落盘（会静默写出旧内容）。
    仍缺：标注、多选批量属性编辑、样条偏移、含弧段的圆角/倒角、含弧段的合并（JOIN）、
-   EXTEND 的多段线目标与「延伸后绕成整圈」的外扩；
+   EXTEND 的「延伸后绕成整圈」的外扩；
    拉伸（STRETCH）走夹点定义，样条/Hatch/标注等无夹点族不参与。
    现状判定、十步打通路径与解冻条件见 `docs/decisions/ADR-001-frontend-edits-writeback.md`；
    `dwginfo <图> --writeback-probe` 可复跑句柄空间与实体分布画像（只读）。
