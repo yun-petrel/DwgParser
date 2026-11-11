@@ -452,6 +452,44 @@ trPolyBound.Bulges.AddRange(new[] { 0.0 });
 Ok(DwgParser.WinForms.EntityTrim.TryTrim(trTarget, new Vec2(2, 0), new List<DwgEntity> { trPolyBound }, out var trFromPoly, out _)
    && trFromPoly.Count == 1 && Math.Abs(trFromPoly[0].Start.X - 5) < 1e-6, "多段线作剪切边：交点生效");
 
+Console.WriteLine("== 延伸几何（EntityExtend 直线/圆弧） ==");
+var exLine = new DwgEntity { Handle = 60, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
+var exRight = new DwgEntity { Handle = 61, Kind = DwgEntityType.Line, Start = new Vec2(10, -5), End = new Vec2(10, 5) };
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exLine, new Vec2(4.8, 0), new List<DwgEntity> { exRight }, out var exOut1, out _)
+   && !exOut1.AtStart && Math.Abs(exOut1.Point.X - 10) < 1e-9 && Math.Abs(exOut1.Point.Y) < 1e-9,
+   "直线延伸：点终点一端，延伸到 x=10 的边界");
+
+var exLeft = new DwgEntity { Handle = 62, Kind = DwgEntityType.Line, Start = new Vec2(-5, -5), End = new Vec2(-5, 5) };
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exLine, new Vec2(0.2, 0), new List<DwgEntity> { exLeft }, out var exOut2, out _)
+   && exOut2.AtStart && Math.Abs(exOut2.Point.X + 5) < 1e-9,
+   "直线延伸：点起点一端，反向延伸到 x=-5 的边界");
+Ok(!DwgParser.WinForms.EntityExtend.TryExtend(exLine, new Vec2(4.8, 0), new List<DwgEntity> { exLeft }, out _, out var exWhy)
+   && exWhy.Contains("没有找到边界"), "直线延伸：边界在反方向时拒绝（只向前不回头）");
+
+// 圆弧：终点端从 pi/2 延伸到 3pi/2（x=0 竖线与整圆的两个交点之一）
+var exArc = new DwgEntity
+{
+    Handle = 63,
+    Kind = DwgEntityType.Arc,
+    Center = new Vec2(0, 0),
+    Radius = 10,
+    StartAngle = 0,
+    EndAngle = Math.PI / 2
+};
+var exVLine = new DwgEntity { Handle = 64, Kind = DwgEntityType.Line, Start = new Vec2(0, -20), End = new Vec2(0, 20) };
+var exPickEnd = new Vec2(10 * Math.Cos(70 * Math.PI / 180), 10 * Math.Sin(70 * Math.PI / 180));
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exArc, exPickEnd, new List<DwgEntity> { exVLine }, out var exOut3, out _)
+   && !exOut3.AtStart && Math.Abs(exOut3.Angle - Math.PI * 1.5) < 1e-6,
+   "圆弧延伸：点终点一端，终止角延到 3pi/2");
+
+var exPickStart = new Vec2(10 * Math.Cos(10 * Math.PI / 180), 10 * Math.Sin(10 * Math.PI / 180));
+Ok(DwgParser.WinForms.EntityExtend.TryExtend(exArc, exPickStart, new List<DwgEntity> { exVLine }, out var exOut4, out _)
+   && exOut4.AtStart && Math.Abs(exOut4.Angle - Math.PI * 1.5) < 1e-6,
+   "圆弧延伸：点起点一端，起始角回到 3pi/2（顺时针翻转）");
+
+Ok(!DwgParser.WinForms.EntityExtend.CanExtend(new DwgEntity { Handle = 65, Kind = DwgEntityType.Circle, Radius = 5 }),
+   "圆没有端点：不可延伸");
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

@@ -265,6 +265,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMoveOverlay(g);
         DrawBreakOverlay(g);
         DrawTrimOverlay(g);
+        DrawExtendOverlay(g);
         DrawRotateOverlay(g);
         DrawScaleOverlay(g);
         DrawOffsetOverlay(g);
@@ -474,6 +475,7 @@ internal sealed partial class DwgCanvas : Control
             if (MoveHandleMouseDown(e)) return;
             if (BreakHandleMouseDown(e)) return;
             if (TrimHandleMouseDown(e)) return;
+            if (ExtendHandleMouseDown(e)) return;
             if (RotateHandleMouseDown(e)) return;
             if (ScaleHandleMouseDown(e)) return;
             if (OffsetHandleMouseDown(e)) return;
@@ -500,6 +502,7 @@ internal sealed partial class DwgCanvas : Control
         OffsetHandleMouseMove(e);
         MirrorHandleMouseMove(e);
         TrimHandleMouseMove(e);
+        ExtendHandleMouseMove(e);
         MeasureHandleMouseMove(e);
         if ((_crosshair || _measureActive || _moveActive || _rotateActive || _scaleActive
              || _offsetActive || _mirrorActive || _trimActive || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
@@ -628,6 +631,7 @@ internal sealed partial class DwgCanvas : Control
             if (MoveHandleEscape()) return true;
             if (BreakHandleEscape()) return true;
             if (TrimHandleEscape()) return true;
+            if (ExtendHandleEscape()) return true;
             if (RotateHandleEscape()) return true;
             if (ScaleHandleEscape()) return true;
             if (OffsetHandleEscape()) return true;

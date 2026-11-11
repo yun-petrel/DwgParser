@@ -17,6 +17,8 @@ internal sealed partial class MainForm
         _canvas.MoveCancelled += CancelTransform;
         _canvas.BreakRequested += CompleteBreak;
         _canvas.BreakCancelled += CancelBreak;
+        _canvas.ExtendPicked += CompleteExtend;
+        _canvas.ExtendCancelled += CancelExtend;
         _canvas.TrimPicked += CompleteTrim;
         _canvas.TrimCancelled += CancelTrim;
         _canvas.RotateRequested += CompleteRotate;

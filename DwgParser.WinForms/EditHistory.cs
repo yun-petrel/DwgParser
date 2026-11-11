@@ -462,6 +462,44 @@ internal sealed class LineEndpointEditUnit : EditUnit
 }
 
 /// <summary>
+/// 圆弧起止角编辑单元（EXTEND 用）。直线的延伸能用 <see cref="LineEndpointEditUnit"/> 记端点，
+/// 圆弧没有端点坐标、只有起止角，所以要单独存角度：撤销写回旧角、重做写回新角。
+/// 存角度而不是「圆心+半径+端点」三件套，因为延伸只改扫角，圆心与半径不变，
+/// 记录面越小，撤销就越不可能把别的属性一起冲掉。
+/// </summary>
+internal sealed class ArcAngleEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly List<(double Start, double End)> _old = new();
+    private readonly List<(double Start, double End)> _new = new();
+
+    public override string Label => $"延伸圆弧 {_entities.Count} 段";
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(DwgEntity entity, double oldStart, double oldEnd, double newStart, double newEnd)
+    {
+        if (entity.Kind != DwgEntityType.Arc) return false;
+        _entities.Add(entity);
+        _old.Add((oldStart, oldEnd));
+        _new.Add((newStart, newEnd));
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        for (int i = 0; i < _entities.Count; i++)
+        {
+            var e = _entities[i];
+            var p = undo ? _old[i] : _new[i];
+            e.StartAngle = p.Start;
+            e.EndAngle = p.End;
+            scene.InvalidateBounds(e);
+        }
+    }
+}
+
+/// <summary>
 /// 夹点拖动单元（GRIP）。记录每个被拖夹点的旧/新世界坐标，撤销写回旧点、重做写回新点。
 /// 用坐标快照而不是「反算位移」：同一单元里可以混着不同语义的夹点——线端点是拉伸一端、
 /// 圆/弧是移圆心、多段线是挪单个顶点，位移在这些场景里含义各不相同。

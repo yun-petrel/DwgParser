@@ -164,8 +164,12 @@ internal static class EntityTrim
         }
     }
 
-    /// <summary>把边界实体离散成线段；不能离散的族返回空集合。</summary>
-    private static void AppendSegments(DwgEntity e, List<(Vec2 A, Vec2 B)> outp)
+    /// <summary>
+    /// 把边界实体离散成线段；不能离散的族返回空集合。
+    /// 供 EXTEND 复用同一套折线化口径（圆/弧 48 等分、椭圆 96 等分、多段线按弦），
+    /// 否则两条命令对同一条边界会给出不同的交点，用户会觉得「时对时错」。
+    /// </summary>
+    internal static void AppendSegments(DwgEntity e, List<(Vec2 A, Vec2 B)> outp)
     {
         switch (e.Kind)
         {
