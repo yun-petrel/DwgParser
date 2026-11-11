@@ -153,6 +153,13 @@ internal sealed partial class MainForm
         edit.DropDownItems.Add(_miUndo);
         edit.DropDownItems.Add(_miRedo);
 
+        // 快捷键只由 ProcessCmdKey 派发（这里只显示 "Del"），避免菜单与窗体双路径重复触发
+        var erase = new ToolStripMenuItem("删除选中对象") { ShortcutKeyDisplayString = "Del" };
+        erase.Click += (_, _) => EraseSelection();
+        edit.DropDownOpening += (_, _) => erase.Enabled = _canvas.SelectionCount > 0;
+        edit.DropDownItems.Add(new ToolStripSeparator());
+        edit.DropDownItems.Add(erase);
+
         var view = new ToolStripMenuItem("视图(&V)");
         view.DropDownItems.Add(Item("适应窗口", Keys.Control | Keys.D0, (_, _) => _canvas.FitToDrawing()));
         view.DropDownItems.Add(Item("放大", Keys.Control | Keys.Oemplus, (_, _) => _canvas.ZoomBy(1.25)));

@@ -62,13 +62,16 @@ internal sealed partial class MainForm
 
         var visible = new List<DwgEntity>();
         foreach (var e in unit.Affected)
-            if (!_scene.IsLayerHidden(e.LayerHandle))
+            if (_scene.Contains(e) && !_scene.IsLayerHidden(e.LayerHandle))
                 visible.Add(e);
 
         _canvas.SelectEntities(visible, false);
         _canvas.InvalidateRender();
 
-        foreach (var e in visible) UpdateListRow(e);
+        // 结构变更（ERASE）后索引已变，必须整表重建；属性编辑才走逐行刷新
+        if (unit.StructuralChange) RefreshEntityList();
+        else foreach (var e in visible) UpdateListRow(e);
+
         RefreshProperties();
         UpdateLayerButtonStates();
         UpdateEditMenuState();
@@ -159,13 +162,14 @@ internal sealed partial class MainForm
 
         var visible = new List<DwgEntity>();
         foreach (var e in affected)
-            if (!_scene.IsLayerHidden(e.LayerHandle))
+            if (_scene.Contains(e) && !_scene.IsLayerHidden(e.LayerHandle))
                 visible.Add(e);
 
         _canvas.SelectEntities(visible, false);
         _canvas.InvalidateRender();
 
-        foreach (var e in visible) UpdateListRow(e);
+        if (applied.Any(u => u.StructuralChange)) RefreshEntityList();
+        else foreach (var e in visible) UpdateListRow(e);
         RefreshProperties();
         UpdateLayerButtonStates();
         UpdateEditMenuState();
@@ -173,6 +177,55 @@ internal sealed partial class MainForm
         _statusCursor.Text = undo
             ? $"已撤销 {applied.Count} 步（剩可撤销 {_editHistory.UndoDepth} 步）"
             : $"已重做 {applied.Count} 步（剩可重做 {_editHistory.RedoDepth} 步）";
+    }
+
+    /// <summary>
+    /// 删除选中实体（AutoCAD ERASE / Delete 键）。
+    /// 锁定层上的对象只跳过不整体拒绝——与改色一致：AutoCAD 报 "n was on a locked layer"，
+    /// 其余照删；全被跳过时明确告知原因，不制造「点了没反应」。
+    /// </summary>
+    private void EraseSelection()
+    {
+        if (_scene == null)
+        {
+            _statusCursor.Text = "删除：当前没有打开的图纸";
+            return;
+        }
+        if (_canvas.SelectionCount == 0)
+        {
+            _statusCursor.Text = "删除：请先选择对象";
+            return;
+        }
+
+        var unit = new EraseEditUnit();
+        int locked = 0;
+        foreach (var e in _canvas.SelectedEntities)
+        {
+            if (!_scene.IsEditable(e)) { locked++; continue; }
+            unit.Record(e, _scene.IndexOfEntity(e));
+        }
+
+        if (unit.Affected.Count == 0)
+        {
+            _statusCursor.Text = $"删除：{locked} 个对象位于锁定层，不可删除";
+            return;
+        }
+
+        unit.Apply(_scene, undo: false);
+        _editHistory.Push(unit);
+
+        // 先清选择再重建列表：否则列表选中项会指向已删除的行
+        _canvas.SelectEntities(Array.Empty<DwgEntity>(), false);
+        RefreshEntityList();
+        _canvas.InvalidateRender();
+        RefreshProperties();
+        RefreshStatus();
+        UpdateLayerButtonStates();
+        UpdateEditMenuState();
+
+        _statusCursor.Text = $"ERASE：已删除 {unit.Affected.Count} 个实体"
+            + (locked > 0 ? $"，跳过锁定层 {locked} 个" : "")
+            + "（Ctrl+Z 可撤销）";
     }
 
     /// <summary>换图时清栈：旧图的实体引用不能留到新图里。</summary>

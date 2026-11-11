@@ -16,6 +16,12 @@ internal abstract class EditUnit
     /// <summary>受影响实体；撤销/重做后据此重建选择集。</summary>
     public abstract IReadOnlyList<DwgEntity> Affected { get; }
 
+    /// <summary>
+    /// 是否改变了实体集合本身（增删）。属性类编辑只需逐行刷列表，
+    /// 结构变更必须整表重建——索引已变，逐行刷会把内容写到错的行上。
+    /// </summary>
+    public virtual bool StructuralChange => false;
+
     /// <summary>undo=true 回退到编辑前，undo=false 重放到编辑后。</summary>
     public abstract void Apply(DwgScene scene, bool undo);
 }
@@ -107,6 +113,37 @@ internal sealed class LayerEditUnit : EditUnit
         for (int i = 0; i < _entities.Count; i++)
             _entities[i].LayerHandle = undo ? _oldLayer[i] : _newLayer;
         scene.RefreshVisibility();
+    }
+}
+
+/// <summary>
+/// 删除单元（ERASE）。记下每个实体删除前的索引，撤销即可原位插回——
+/// 顺序与序列化序一致，不会因为一次 Ctrl+Z 把图元顺序打乱。
+/// </summary>
+internal sealed class EraseEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly List<int> _indices = new();
+
+    public override string Label => $"删除 {_entities.Count} 个实体";
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public override bool StructuralChange => true;
+
+    /// <summary>索引已不可用（-1）则不记——那说明实体本来就不在场景里。</summary>
+    public bool Record(DwgEntity entity, int index)
+    {
+        if (index < 0) return false;
+        _entities.Add(entity);
+        _indices.Add(index);
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        if (undo) scene.RestoreEntities(_entities, _indices);
+        else scene.RemoveEntities(_entities);
     }
 }
 

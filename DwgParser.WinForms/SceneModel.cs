@@ -32,6 +32,10 @@ internal sealed class DwgScene
     private readonly HashSet<ulong> _frozenLayers = new();
     private readonly HashSet<ulong> _lockedLayers = new();
     private readonly Dictionary<DwgEntity, Bounds2> _bounds = new();
+
+    /// <summary>当前场景内实体集合（O(1) 判存）。撤销/重做后据此剔除已被删除的实体，
+    /// 否则重做 ERASE 会把已不在场景里的对象重新选上。</summary>
+    private readonly HashSet<DwgEntity> _present = new();
     private Bounds2? _visibleBounds;
     private readonly Dictionary<ulong, string> _layerNames = new();
     private RenderContext? _ctx;
@@ -43,6 +47,7 @@ internal sealed class DwgScene
         Document = document;
         Walk = walk;
         _all = all;
+        _present.UnionWith(all);
         Bounds = bounds;
         SeedLayerStates();
         RefreshVisible();
@@ -77,6 +82,52 @@ internal sealed class DwgScene
     public Bounds2 Bounds { get; }
 
     public int IndexOfEntity(DwgEntity entity) => _all.IndexOf(entity);
+
+    /// <summary>实体是否仍在场景内（删除后为 false，撤销删除后恢复 true）。</summary>
+    public bool Contains(DwgEntity entity) => _present.Contains(entity);
+
+    /// <summary>
+    /// 批量移除实体（ERASE）。按索引降序删，避免删一个就整体前移、后续索引全部失效；
+    /// 一次重算可见集，框选上万实体删除不会逐条刷新。
+    /// </summary>
+    public void RemoveEntities(IReadOnlyList<DwgEntity> entities)
+    {
+        var indices = new List<int>(entities.Count);
+        foreach (var e in entities)
+        {
+            int i = _all.IndexOf(e);
+            if (i >= 0) indices.Add(i);
+        }
+        indices.Sort();
+        for (int k = indices.Count - 1; k >= 0; k--)
+        {
+            var removed = _all[indices[k]];
+            _bounds.Remove(removed);
+            _present.Remove(removed);
+            _all.RemoveAt(indices[k]);
+        }
+        RefreshVisible();
+    }
+
+    /// <summary>
+    /// 按删除时记录的原始索引把实体插回（撤销 ERASE）。
+    /// 升序逐个插入即回到原布局：先插回 idx1 会让后续元素右移一位，idx2 于是重新对齐。
+    /// </summary>
+    public void RestoreEntities(IReadOnlyList<DwgEntity> entities, IReadOnlyList<int> indices)
+    {
+        var pairs = new List<(int Index, DwgEntity Entity)>(entities.Count);
+        for (int i = 0; i < entities.Count; i++)
+            pairs.Add((indices[i], entities[i]));
+        pairs.Sort((a, b) => a.Index.CompareTo(b.Index));
+
+        foreach (var (index, entity) in pairs)
+        {
+            _all.Insert(Math.Clamp(index, 0, _all.Count), entity);
+            _present.Add(entity);
+        }
+
+        RefreshVisible();
+    }
 
     public static DwgScene Load(string path)
     {

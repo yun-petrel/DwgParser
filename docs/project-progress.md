@@ -23,6 +23,11 @@ Autodesk/ZWCAD 用户的操作习惯逐项落地：图层语义（开关/冻结/
   `FADE n`、`OSNAP`、`DARK`、`CROSSHAIR`、`HISTORY`、`?`；上下键翻历史、Esc 清空回画布。
   新增 `MainForm.Command.cs`，主窗体只留一行按键分派。验证：ci 4/4 PASS
   （G1 0 警告 0 错误、G5 ≤800 行、G6 依赖方向、G7 566/566）。
+- **ERASE 删除闭环（2026-11-11）**：`DwgScene.RemoveEntities` 批量按索引降序移除、
+  `RestoreEntities` 按原索引升序插回；`EraseEditUnit` 入撤销栈，`EditUnit.StructuralChange`
+  让撤销/重做整表重建实体列表（属性编辑仍逐行刷，避免大图卡顿）；`_present` 判存挡住
+  「重做删除后又把已删对象选上」。入口：`E/ERASE/DEL/DELETE`、Delete 热键、编辑菜单；
+  锁定层对象跳过并报数。验证：全量十二门 12/12 PASS（G1 0 警告 0 错误、G7 566/566、G12 570/570）。
 
 ## 未解决项
 
@@ -30,4 +35,4 @@ Autodesk/ZWCAD 用户的操作习惯逐项落地：图层语义（开关/冻结/
 2. **MgF2→AC1015 HATCH 17C9A 源侧缺陷**：polyline path bulge BD 消费位偏移，同版本 reload
    亦报错，测试断言已放宽为 `after.Errors <= before.Errors`。
 3. **跨 R2007 边界的渐变名集中字符串流**：逻辑层已验，缺真实 DWG 复核。
-4. **命令栏覆盖有限**：仅分派已有动作，绘制/夹点编辑/删除（ERASE）尚未实现。
+4. **命令栏覆盖有限**：已支持属性编辑、图层语义、ERASE（含撤销原位恢复）；绘制与夹点编辑未实现。

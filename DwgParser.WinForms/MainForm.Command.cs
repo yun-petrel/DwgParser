@@ -21,7 +21,7 @@ internal sealed partial class MainForm
     private const int MaxCommandHistory = 50;
 
     private const string CommandHelpText =
-        "命令: Z/ZE 适应窗口 · ZS 缩放到选中 · U 撤销 · REDO 重做 · ALL 全选 · AREA 面积 · "
+        "命令: Z/ZE 适应窗口 · ZS 缩放到选中 · U 撤销 · REDO 重做 · ERASE 删除 · ALL 全选 · AREA 面积 · "
         + "LAYISO 隔离 · LAYOFF 关闭 · LAYON 打开 · LAYFRZ 冻结 · LAYTHW 解冻 · "
         + "LAYLCK 锁定 · LAYULK 解锁 · FADE n 淡显 · OSNAP 捕捉 · DARK 深底 · "
         + "CROSSHAIR 十字 · HISTORY 历史 · ? 帮助";
@@ -68,6 +68,9 @@ internal sealed partial class MainForm
         {
             case Keys.F3:
                 _btnSnap.Checked = !_btnSnap.Checked;
+                return true;
+            case Keys.Delete:
+                EraseSelection();
                 return true;
             case Keys.Control | Keys.D9:
                 ToggleCommandBar();
@@ -199,6 +202,13 @@ internal sealed partial class MainForm
 
             case "AREA":
                 ShowAreaOfSelection();
+                break;
+
+            case "E":
+            case "ERASE":
+            case "DEL":
+            case "DELETE":
+                EraseSelection();
                 break;
 
             case "LAYISO":
