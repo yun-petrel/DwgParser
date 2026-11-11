@@ -394,7 +394,7 @@ internal sealed partial class MainForm
             _statusCursor.Text = candidates.Count == 0
                 ? (locked > 0
                     ? $"OFFSET：{locked} 个对象位于锁定层，不可偏移"
-                    : $"OFFSET：选中的 {unsupported} 个对象类型暂不支持偏移（仅直线/射线/构造线/圆/圆弧）")
+                    : $"OFFSET：选中的 {unsupported} 个对象类型暂不支持偏移（仅直线/射线/构造线/圆/圆弧/全直线段多段线）")
                 : $"OFFSET：请只选中 1 个对象（当前可偏移 {candidates.Count} 个）";
             return;
         }
