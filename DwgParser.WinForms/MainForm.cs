@@ -191,11 +191,11 @@ internal sealed partial class MainForm : Form
     /// <summary>F3 = 对象捕捉总开关（AutoCAD OSNAP 默认热键）。</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData == Keys.F3)
-        {
-            _btnSnap.Checked = !_btnSnap.Checked;
-            return true;
-        }
+        // 焦点在命令框时，Ctrl+Z/Y 属于文本框自身的编辑操作，不能抢去撤销图纸编辑
+        if (_cmdBox.Focused) return base.ProcessCmdKey(ref msg, keyData);
+
+        if (TryHandleShortcut(keyData)) return true;
+
         // Ctrl+Shift+Z 留给视图历史（画布侧处理），这里只认不带 Shift 的组合
         if (keyData == (Keys.Control | Keys.Z))
         {

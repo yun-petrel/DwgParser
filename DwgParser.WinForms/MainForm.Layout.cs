@@ -115,8 +115,10 @@ internal sealed partial class MainForm
         BuildMenu();
         BuildToolbar();
         BuildStatus();
+        BuildCommandBar();
 
         Controls.Add(_splitOuter);
+        Controls.Add(_cmdBar);
         Controls.Add(_status);
         Controls.Add(_toolbar);
         Controls.Add(_menu);
