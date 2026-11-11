@@ -425,6 +425,43 @@ internal sealed class CompositeEditUnit : EditUnit
 }
 
 /// <summary>
+/// 直线端点改写单元（CHAMFER 这类「只挪端点」的命令）。存旧/新端点坐标，撤销写旧、重做写新。
+/// 与 GripEditUnit 的差别：夹点走「夹点索引 + TryDrag」语义（拖动结果由几何层决定），
+/// 这里直接给定新端点——倒角点由几何求解得出，不是拖出来的，再绕一层夹点语义反而易错。
+/// </summary>
+internal sealed class LineEndpointEditUnit : EditUnit
+{
+    private readonly List<DwgEntity> _entities = new();
+    private readonly List<(Vec2 Start, Vec2 End)> _old = new();
+    private readonly List<(Vec2 Start, Vec2 End)> _new = new();
+
+    public override string Label => $"改写端点 {_entities.Count} 条直线";
+
+    public override IReadOnlyList<DwgEntity> Affected => _entities;
+
+    public bool Record(DwgEntity entity, Vec2 oldStart, Vec2 oldEnd, Vec2 newStart, Vec2 newEnd)
+    {
+        if (entity.Kind != DwgEntityType.Line) return false;
+        _entities.Add(entity);
+        _old.Add((oldStart, oldEnd));
+        _new.Add((newStart, newEnd));
+        return true;
+    }
+
+    public override void Apply(DwgScene scene, bool undo)
+    {
+        for (int i = 0; i < _entities.Count; i++)
+        {
+            var e = _entities[i];
+            var p = undo ? _old[i] : _new[i];
+            e.Start = p.Start;
+            e.End = p.End;
+            scene.InvalidateBounds(e);
+        }
+    }
+}
+
+/// <summary>
 /// 夹点拖动单元（GRIP）。记录每个被拖夹点的旧/新世界坐标，撤销写回旧点、重做写回新点。
 /// 用坐标快照而不是「反算位移」：同一单元里可以混着不同语义的夹点——线端点是拉伸一端、
 /// 圆/弧是移圆心、多段线是挪单个顶点，位移在这些场景里含义各不相同。

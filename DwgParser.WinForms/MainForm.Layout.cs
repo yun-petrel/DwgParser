@@ -174,6 +174,8 @@ internal sealed partial class MainForm
         array.Click += (_, _) => BeginArray();
         var polarArray = new ToolStripMenuItem("环形阵列…") { ShortcutKeyDisplayString = "ARP" };
         polarArray.Click += (_, _) => BeginPolarArray();
+        var chamfer = new ToolStripMenuItem("倒角…") { ShortcutKeyDisplayString = "CHA" };
+        chamfer.Click += (_, _) => BeginChamfer();
 
         edit.DropDownOpening += (_, _) =>
         {
@@ -187,6 +189,7 @@ internal sealed partial class MainForm
             mirror.Enabled = has;
             array.Enabled = has;
             polarArray.Enabled = has;
+            chamfer.Enabled = has;
         };
         edit.DropDownItems.Add(new ToolStripSeparator());
         edit.DropDownItems.Add(move);
@@ -197,6 +200,7 @@ internal sealed partial class MainForm
         edit.DropDownItems.Add(mirror);
         edit.DropDownItems.Add(array);
         edit.DropDownItems.Add(polarArray);
+        edit.DropDownItems.Add(chamfer);
         edit.DropDownItems.Add(erase);
 
         var draw = new ToolStripMenuItem("绘图(&D)");
