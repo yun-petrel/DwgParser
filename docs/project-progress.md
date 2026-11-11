@@ -126,7 +126,8 @@ Autodesk/ZWCAD 用户的操作习惯逐项落地：图层语义（开关/冻结/
   以包围盒中心绕圆心旋转算位移再 `TryTranslate`，方向字段保持不变。用包围盒中心而非各族插入点，
   是因为 Text/Insert 的插入点字段语义不一，包围盒中心对阵列定位已足够，代价是不规则形状会有微小漂移。
   撤销同样复用 `AppendEditUnit`：一次 Ctrl+Z 撤掉整圈副本；副本总量受 `MaxArrayCopies` 4000 保护。
-  验证：dotnet build 0 警告 0 错误；G7 566/566 PASS；MainForm.Array.cs 287 行、PolarArrayDialog.cs 118 行。
+  验证：全量十二门 12/12 PASS 19.1s（G1 0 警告 0 错误、G5 单文件 ≤800 行、G7 566/566、
+  G8 已知坏挂 0 项、G11 哈希=基线、G12 570/570）。
 
 ## 未解决项
 
