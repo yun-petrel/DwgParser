@@ -14,6 +14,9 @@ namespace DwgParser.WinForms;
 /// 距离 d 的倒角点在 P + u·(d / tan(θ/2))，θ 为两方向夹角。两个倒角点连线就是倒角线。
 /// 用「远离 P」而不是「用户点选的那一侧」：本项目倒角先选中两条直线再输距离，
 /// 没有点选侧的输入，取远端是唯一稳定且可预期的解释（AutoCAD 在无点选侧时同样按延线外侧处理）。
+///
+/// 交点求解、外侧方向、距离三个工具方法对 FILLET 同样适用，故开放为 internal：
+/// 圆角与倒角在「两线角部处理」上共享同一套基础几何，各写一份迟早会走偏。
 /// </summary>
 internal static class EntityChamfer
 {
@@ -108,7 +111,7 @@ internal static class EntityChamfer
     /// 朝远离交点的一侧取单位方向，同时返回应保留的远端端点。
     /// 端点恰与交点重合时退化到用另一端点——那说明该直线正好从交点出发。
     /// </summary>
-    private static (Vec2? Direction, Vec2 KeepEnd) OuterDirection(DwgEntity line, Vec2 p)
+    internal static (Vec2? Direction, Vec2 KeepEnd) OuterDirection(DwgEntity line, Vec2 p)
     {
         double dStart = Distance(line.Start, p);
         double dEnd = Distance(line.End, p);
@@ -127,7 +130,7 @@ internal static class EntityChamfer
     }
 
     /// <summary>两线所在直线的交点（无限延长）；平行或重合返回 false。</summary>
-    private static bool TryIntersectLines(DwgEntity a, DwgEntity b, out Vec2 p)
+    internal static bool TryIntersectLines(DwgEntity a, DwgEntity b, out Vec2 p)
     {
         p = default;
         double x1 = a.Start.X, y1 = a.Start.Y, x2 = a.End.X, y2 = a.End.Y;
@@ -146,7 +149,7 @@ internal static class EntityChamfer
         return true;
     }
 
-    private static double Distance(Vec2 a, Vec2 b)
+    internal static double Distance(Vec2 a, Vec2 b)
     {
         double dx = b.X - a.X, dy = b.Y - a.Y;
         return Math.Sqrt(dx * dx + dy * dy);
