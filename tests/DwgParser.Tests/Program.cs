@@ -516,6 +516,174 @@ Ok(!DwgParser.WinForms.EntityMirror.CanMirror(mrHatch)
 var mrDim = new DwgEntity { Handle = 84, Kind = DwgEntityType.Dimension };
 Ok(!DwgParser.WinForms.EntityMirror.CanMirror(mrDim), "镜像：标注不参与（显示内容由匿名块渲染）");
 
+Console.WriteLine("== 旋转几何（EntityRotate） ==");
+// 绕原点逆时针转 π/2：Spin(x,y) -> (-y,x)。弧/椭圆的起止角是绝对角，圆心转过去后角度要整体 +θ；
+// 撤销 = 传 -θ（刚体变换的反角即精确复原，不必存坐标快照）。
+const double rtHalfPi = Math.PI / 2;
+var rtLine = new DwgEntity { Handle = 90, Kind = DwgEntityType.Line, Start = new Vec2(2, 0), End = new Vec2(6, 0) };
+Ok(DwgParser.WinForms.EntityRotate.CanRotate(rtLine), "旋转：直线可旋转");
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtLine, 0, 0, rtHalfPi), "旋转：绕原点转 90 度成功");
+Ok(Math.Abs(rtLine.Start.X) < 1e-9 && Math.Abs(rtLine.Start.Y - 2) < 1e-9
+   && Math.Abs(rtLine.End.X) < 1e-9 && Math.Abs(rtLine.End.Y - 6) < 1e-9,
+   "旋转：直线 (2,0)-(6,0) -> (0,2)-(0,6)");
+
+var rtLineB = new DwgEntity { Handle = 91, Kind = DwgEntityType.Line, Start = new Vec2(2, 0), End = new Vec2(6, 0) };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtLineB, 1, 0, rtHalfPi)
+   && Math.Abs(rtLineB.Start.X - 1) < 1e-9 && Math.Abs(rtLineB.Start.Y - 1) < 1e-9
+   && Math.Abs(rtLineB.End.X - 1) < 1e-9 && Math.Abs(rtLineB.End.Y - 5) < 1e-9,
+   "旋转：基点 (1,0) 时端点 (1,1)-(1,5)（相对基点旋转而非绕原点）");
+
+var rtCircle = new DwgEntity { Handle = 92, Kind = DwgEntityType.Circle, Center = new Vec2(2, 0), Radius = 3 };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtCircle, 0, 0, rtHalfPi)
+   && Math.Abs(rtCircle.Center.X) < 1e-9 && Math.Abs(rtCircle.Center.Y - 2) < 1e-9
+   && Math.Abs(rtCircle.Radius - 3) < 1e-12, "旋转：圆心 (2,0) -> (0,2)，半径不变");
+
+var rtArc = new DwgEntity { Handle = 93, Kind = DwgEntityType.Arc,
+    Center = new Vec2(2, 0), Radius = 3, StartAngle = 0, EndAngle = rtHalfPi };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtArc, 0, 0, rtHalfPi), "旋转：圆弧成功");
+Ok(Math.Abs(rtArc.Center.X) < 1e-9 && Math.Abs(rtArc.Center.Y - 2) < 1e-9, "旋转：弧心 (2,0) -> (0,2)");
+Ok(Math.Abs(rtArc.StartAngle - rtHalfPi) < 1e-12 && Math.Abs(rtArc.EndAngle - Math.PI) < 1e-12,
+   "旋转：绝对角整体 +π/2 => start=π/2、end=π（扫角仍是 90 度）");
+Ok(Math.Abs(rtArc.Center.X + 3 * Math.Cos(rtArc.StartAngle)) < 1e-9
+   && Math.Abs(rtArc.Center.Y + 3 * Math.Sin(rtArc.StartAngle) - 5) < 1e-9,
+   "旋转：新弧起点 (0,5) = 原起点 (5,0) 转 90 度");
+
+var rtPoly = new DwgEntity { Handle = 94, Kind = DwgEntityType.LwPolyline };
+rtPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(4, 0), new Vec2(4, 3) });
+rtPoly.Bulges.Add(0.5);
+rtPoly.Bulges.Add(-0.25);
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtPoly, 0, 0, rtHalfPi)
+   && Math.Abs(rtPoly.Points[1].X) < 1e-9 && Math.Abs(rtPoly.Points[1].Y - 4) < 1e-9
+   && Math.Abs(rtPoly.Points[2].X + 3) < 1e-9 && Math.Abs(rtPoly.Points[2].Y - 4) < 1e-9,
+   "旋转：多段线顶点 (4,0)/(4,3) -> (0,4)/(-3,4)");
+Ok(Math.Abs(rtPoly.Bulges[0] - 0.5) < 1e-15 && Math.Abs(rtPoly.Bulges[1] + 0.25) < 1e-15,
+   "旋转：凸度不变（旋转只改朝向，不改弧段弯曲）");
+
+var rtText = new DwgEntity { Handle = 95, Kind = DwgEntityType.Text, Start = new Vec2(2, 0),
+    Rotation = 0, AlignmentPoint = new Vec2(77, 88) };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtText, 0, 0, rtHalfPi)
+   && Math.Abs(rtText.Start.X) < 1e-9 && Math.Abs(rtText.Start.Y - 2) < 1e-9
+   && Math.Abs(rtText.Rotation - rtHalfPi) < 1e-12,
+   "旋转：文字插入点 (2,0) -> (0,2)，字向 0 -> π/2");
+Ok(Math.Abs(rtText.AlignmentPoint.X - 77) < 1e-9 && Math.Abs(rtText.AlignmentPoint.Y - 88) < 1e-9,
+   "旋转：未用对齐（HorizMode=0）时对齐点不动");
+
+var rtIns = new DwgEntity { Handle = 96, Kind = DwgEntityType.Insert, Start = new Vec2(2, 0),
+    Rotation = 0, ScaleX = 2, ScaleY = 3 };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtIns, 0, 0, rtHalfPi)
+   && Math.Abs(rtIns.Start.Y - 2) < 1e-9 && Math.Abs(rtIns.Rotation - rtHalfPi) < 1e-12
+   && Math.Abs(rtIns.ScaleX - 2) < 1e-12 && Math.Abs(rtIns.ScaleY - 3) < 1e-12,
+   "旋转：块插入点转过、角度 +π/2，比例不动");
+
+var rtEll = new DwgEntity { Handle = 97, Kind = DwgEntityType.Ellipse, Center = new Vec2(2, 0),
+    Start = new Vec2(3, 0), StartAngle = 0, EndAngle = Math.PI };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtEll, 0, 0, rtHalfPi), "旋转：椭圆成功");
+Ok(Math.Abs(rtEll.Center.Y - 2) < 1e-9 && Math.Abs(rtEll.Start.X) < 1e-9 && Math.Abs(rtEll.Start.Y - 3) < 1e-9,
+   "旋转：椭圆圆心 (0,2)、长轴向量 (3,0) -> (0,3)（向量只转不平移）");
+Ok(Math.Abs(rtEll.StartAngle - rtHalfPi) < 1e-12 && Math.Abs(rtEll.EndAngle - 3 * rtHalfPi) < 1e-12,
+   "旋转：椭圆参数角整体 +π/2（0 -> π/2、π -> 3π/2）");
+
+var rtUndo = new DwgEntity { Handle = 98, Kind = DwgEntityType.Line, Start = new Vec2(2, 1), End = new Vec2(7, 4) };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtUndo, 1, 1, Math.PI / 3), "旋转：斜角 π/3 成功（撤销用例）");
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtUndo, 1, 1, -Math.PI / 3), "旋转：再传反角 -π/3");
+Ok(Math.Abs(rtUndo.Start.X - 2) < 1e-9 && Math.Abs(rtUndo.Start.Y - 1) < 1e-9
+   && Math.Abs(rtUndo.End.X - 7) < 1e-9 && Math.Abs(rtUndo.End.Y - 4) < 1e-9,
+   "旋转：撤销 = 传 -θ，端点精确回原");
+
+var rtZero = new DwgEntity { Handle = 99, Kind = DwgEntityType.Line, Start = new Vec2(2, 1), End = new Vec2(7, 4) };
+Ok(DwgParser.WinForms.EntityRotate.TryRotate(rtZero, 0, 0, 0)
+   && Math.Abs(rtZero.Start.X - 2) < 1e-15 && Math.Abs(rtZero.End.Y - 4) < 1e-15,
+   "旋转：角度 0 直接放行且不改动");
+var rtHatch = new DwgEntity { Handle = 100, Kind = DwgEntityType.Hatch };
+Ok(!DwgParser.WinForms.EntityRotate.CanRotate(rtHatch)
+   && !DwgParser.WinForms.EntityRotate.TryRotate(rtHatch, 0, 0, rtHalfPi),
+   "旋转：填充不参与（几何来自边界段）");
+var rtDim = new DwgEntity { Handle = 101, Kind = DwgEntityType.Dimension };
+Ok(!DwgParser.WinForms.EntityRotate.CanRotate(rtDim), "旋转：标注不参与（显示内容由匿名块渲染）");
+
+Console.WriteLine("== 缩放几何（EntityScale） ==");
+// 与旋转的关键差别：缩放不是刚体变换，字高 / 块比例 / 多段线线宽这类「非坐标字段」必须同步乘 k；
+// 弧与椭圆的角度端点、多段线凸度则不动（形状按比例放大，方向与弯曲率不变）。撤销 = 传 1/k。
+var scLine = new DwgEntity { Handle = 110, Kind = DwgEntityType.Line, Start = new Vec2(1, 1), End = new Vec2(3, 1) };
+Ok(DwgParser.WinForms.EntityScale.CanScale(scLine), "缩放：直线可缩放");
+Ok(DwgParser.WinForms.EntityScale.TryScale(scLine, 0, 0, 2), "缩放：绕原点 k=2 成功");
+Ok(Math.Abs(scLine.Start.X - 2) < 1e-9 && Math.Abs(scLine.Start.Y - 2) < 1e-9
+   && Math.Abs(scLine.End.X - 6) < 1e-9 && Math.Abs(scLine.End.Y - 2) < 1e-9,
+   "缩放：直线 (1,1)-(3,1) -> (2,2)-(6,2)");
+
+var scBase = new DwgEntity { Handle = 111, Kind = DwgEntityType.Line, Start = new Vec2(1, 1), End = new Vec2(3, 1) };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scBase, 1, 1, 2)
+   && Math.Abs(scBase.Start.X - 1) < 1e-12 && Math.Abs(scBase.Start.Y - 1) < 1e-12
+   && Math.Abs(scBase.End.X - 5) < 1e-9,
+   "缩放：基点 (1,1) 不动，端点 3 -> 5（相对基点 ×2）");
+
+var scCircle = new DwgEntity { Handle = 112, Kind = DwgEntityType.Circle, Center = new Vec2(2, 0), Radius = 3 };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scCircle, 0, 0, 0.5)
+   && Math.Abs(scCircle.Center.X - 1) < 1e-9 && Math.Abs(scCircle.Radius - 1.5) < 1e-12,
+   "缩放：圆心 (2,0) -> (1,0)，半径 3 -> 1.5");
+
+var scArc = new DwgEntity { Handle = 113, Kind = DwgEntityType.Arc,
+    Center = new Vec2(2, 0), Radius = 3, StartAngle = 0.4, EndAngle = 1.2 };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scArc, 0, 0, 2)
+   && Math.Abs(scArc.Center.X - 4) < 1e-9 && Math.Abs(scArc.Radius - 6) < 1e-12
+   && Math.Abs(scArc.StartAngle - 0.4) < 1e-15 && Math.Abs(scArc.EndAngle - 1.2) < 1e-15,
+   "缩放：弧心 (4,0)、半径 6，起止角不动（缩放不改方向）");
+
+var scPoly = new DwgEntity { Handle = 114, Kind = DwgEntityType.LwPolyline, ConstantWidth = 1 };
+scPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(4, 0) });
+scPoly.Bulges.Add(0.5);
+scPoly.VertexStartWidths.Add(0.2);
+scPoly.VertexStartWidths.Add(0.4);
+scPoly.VertexEndWidths.Add(0.3);
+scPoly.VertexEndWidths.Add(0.5);
+Ok(DwgParser.WinForms.EntityScale.TryScale(scPoly, 0, 0, 2), "缩放：多段线成功");
+Ok(Math.Abs(scPoly.Points[1].X - 8) < 1e-9 && Math.Abs(scPoly.ConstantWidth - 2) < 1e-12,
+   "缩放：顶点 (4,0) -> (8,0)，常数宽 1 -> 2");
+Ok(Math.Abs(scPoly.VertexStartWidths[0] - 0.4) < 1e-12 && Math.Abs(scPoly.VertexStartWidths[1] - 0.8) < 1e-12
+   && Math.Abs(scPoly.VertexEndWidths[1] - 1.0) < 1e-12,
+   "缩放：顶点起止宽同步 ×2（0.2/0.4 -> 0.4/0.8，0.5 -> 1.0）");
+Ok(Math.Abs(scPoly.Bulges[0] - 0.5) < 1e-15, "缩放：凸度不动（形状等比放大，扫角不变）");
+
+var scText = new DwgEntity { Handle = 115, Kind = DwgEntityType.Text, Start = new Vec2(1, 0),
+    Height = 2, Rotation = 0.7, HorizMode = 2, AlignmentPoint = new Vec2(2, 0) };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scText, 0, 0, 3)
+   && Math.Abs(scText.Start.X - 3) < 1e-9 && Math.Abs(scText.Height - 6) < 1e-12
+   && Math.Abs(scText.AlignmentPoint.X - 6) < 1e-9 && Math.Abs(scText.Rotation - 0.7) < 1e-15,
+   "缩放：文字插入点 (3,0)、字高 2 -> 6、justified 对齐点 (6,0)、字向不动");
+
+var scIns = new DwgEntity { Handle = 116, Kind = DwgEntityType.Insert, Start = new Vec2(1, 0),
+    ScaleX = 2, ScaleY = 3, ScaleZ = 1 };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scIns, 0, 0, 2)
+   && Math.Abs(scIns.Start.X - 2) < 1e-9 && Math.Abs(scIns.ScaleX - 4) < 1e-12
+   && Math.Abs(scIns.ScaleY - 6) < 1e-12 && Math.Abs(scIns.ScaleZ - 1) < 1e-15,
+   "缩放：块 ScaleX/Y 2/3 -> 4/6，ScaleZ 不动（二维缩放）");
+
+var scEll = new DwgEntity { Handle = 117, Kind = DwgEntityType.Ellipse, Center = new Vec2(2, 0),
+    Start = new Vec2(3, 0), Radius = 1, StartAngle = 0, EndAngle = Math.PI };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scEll, 0, 0, 2)
+   && Math.Abs(scEll.Center.X - 4) < 1e-9 && Math.Abs(scEll.Start.X - 6) < 1e-12
+   && Math.Abs(scEll.Radius - 2) < 1e-12
+   && Math.Abs(scEll.StartAngle) < 1e-15 && Math.Abs(scEll.EndAngle - Math.PI) < 1e-15,
+   "缩放：椭圆圆心 (4,0)、长轴向量 (6,0)、短半轴 1 -> 2，参数角不动");
+
+var scUndo = new DwgEntity { Handle = 118, Kind = DwgEntityType.Text, Start = new Vec2(2, 3), Height = 2 };
+Ok(DwgParser.WinForms.EntityScale.TryScale(scUndo, 1, 1, 2), "缩放：k=2（撤销用例）");
+Ok(DwgParser.WinForms.EntityScale.TryScale(scUndo, 1, 1, 0.5), "缩放：再传 1/k=0.5");
+Ok(Math.Abs(scUndo.Start.X - 2) < 1e-9 && Math.Abs(scUndo.Start.Y - 3) < 1e-9
+   && Math.Abs(scUndo.Height - 2) < 1e-12, "缩放：撤销 = 传 1/k，插入点与字高精确回原");
+
+var scKeep = new DwgEntity { Handle = 119, Kind = DwgEntityType.Line, Start = new Vec2(1, 1), End = new Vec2(3, 1) };
+Ok(!DwgParser.WinForms.EntityScale.TryScale(scKeep, 0, 0, 0)
+   && !DwgParser.WinForms.EntityScale.TryScale(scKeep, 0, 0, -1)
+   && Math.Abs(scKeep.End.X - 3) < 1e-15, "缩放：k=0 与 k<0 被拒且实体不动");
+Ok(DwgParser.WinForms.EntityScale.TryScale(scKeep, 0, 0, 1)
+   && Math.Abs(scKeep.End.X - 3) < 1e-15, "缩放：k=1 放行且不改动");
+var scHatch = new DwgEntity { Handle = 120, Kind = DwgEntityType.Hatch };
+Ok(!DwgParser.WinForms.EntityScale.CanScale(scHatch)
+   && !DwgParser.WinForms.EntityScale.TryScale(scHatch, 0, 0, 2), "缩放：填充不参与");
+var scDim = new DwgEntity { Handle = 121, Kind = DwgEntityType.Dimension };
+Ok(!DwgParser.WinForms.EntityScale.CanScale(scDim), "缩放：标注不参与");
+
 Console.WriteLine("== 合并几何（EntityJoin 直线族） ==");
 var jnA = new DwgEntity { Handle = 30, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
 var jnB = new DwgEntity { Handle = 31, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(10, 0) };
