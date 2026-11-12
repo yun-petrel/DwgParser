@@ -70,6 +70,16 @@ public sealed record RotateEntityOp(ulong Handle, double BaseX, double BaseY,
 public sealed record ScaleEntityOp(ulong Handle, double BaseX, double BaseY, double K)
     : EditOp(Handle);
 
+/// <summary>
+/// 关于「过基点 (BaseX, BaseY)、方位角 AxisAngleDeg（**度**）」的直线做镜像。
+/// 本轮实证 Line / Circle / Arc / LwPolyline：位置量（端点、圆心、顶点）按反射矩阵搬到轴对侧，
+/// 长度量（半径、常数宽、顶点起止宽）一律不动。
+/// 与旋转/缩放的差别正在「手性」：镜像会翻转走向，故圆弧的起止方位角须**互换**（新的逆时针弧
+/// 对应原弧的反向）、多段线每段凸度须**取反**（弧段甩向另一侧）。旋转与等比缩放都不动这两项。
+/// </summary>
+public sealed record MirrorEntityOp(ulong Handle, double BaseX, double BaseY,
+    double AxisAngleDeg) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

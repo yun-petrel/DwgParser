@@ -287,8 +287,17 @@ public static partial class Program
                         ops.Add(new ScaleEntityOp(handle, Num(j, "bx"), Num(j, "by"),
                             Num(j, "k")));
                         break;
+                    case "mirrorEntity":
+                        if (hs is null)
+                        {
+                            err = $"#{i} mirrorEntity 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new MirrorEntityOp(handle, Num(j, "bx"), Num(j, "by"),
+                            Num(j, "angle")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity）。";
                         return false;
                 }
                 i++;

@@ -943,14 +943,85 @@ def gate_g9():
                                         fail.append("scaleEntity 弧圆心/半径/起止角不合（{0}）".format(
                                             (a8 or {}).get("center")))
 
+                            # 腿 2h: mirrorEntity（关于过基点某方位角的直线镜像）
+                            # 手性压测：旋转与缩放都不动的两项，镜像必须动 —— 弧起止角互换、凸度取反。
+                            _a2 = 2.0 * math.radians(45.0)
+                            _c2, _s2 = math.cos(_a2), math.sin(_a2)
+
+                            def _nrm(a):
+                                r = a % (2.0 * math.pi)
+                                return r + 2.0 * math.pi if r < 0 else r
+
+                            m_ls = (li_r["start"][0], -li_r["start"][1])          # 轴 0°：y 取反
+                            m_le = (li_r["end"][0], -li_r["end"][1])
+                            m_pp = (pl_r["points"][0][0] * _c2 + pl_r["points"][0][1] * _s2,
+                                    pl_r["points"][0][0] * _s2 - pl_r["points"][0][1] * _c2)
+                            m_plb = [(-b) for b in (pl_r.get("bulges") or [])]
+                            m_ac = (ar_r["center"][0], -ar_r["center"][1])
+                            m_as = _nrm(-ar_r["endAngle"])
+                            m_ae = _nrm(-ar_r["startAngle"])
+                            ops9 = os.path.join(GATE_DIR, "g9ops9.json")
+                            _wjson(ops9, {"ops": [
+                                {"op": "mirrorEntity", "handle": li_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "angle": 0.0},
+                                {"op": "mirrorEntity", "handle": pl_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "angle": 45.0},
+                                {"op": "mirrorEntity", "handle": ar_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "angle": 0.0},
+                            ]})
+                            out9 = os.path.join(GATE_DIR, "g9out-mir.dwg")
+                            rep9 = os.path.join(GATE_DIR, "g9rep-mir.json")
+                            rcE, _ = run([CLI, src2, "--ops", ops9, "--output", out9,
+                                          "--report", rep9], timeout=600)
+                            if rcE != 0:
+                                fail.append("镜像单 rc={0}".format(rcE))
+                            else:
+                                re9 = os.path.join(GATE_DIR, "g9re-mir.json")
+                                rcF, _ = run([CLI, out9, "--json", re9], timeout=600)
+                                d9 = load_json(re9) if rcF == 0 else None
+                                if d9 is None:
+                                    fail.append("镜像回读 rc={0}".format(rcF))
+                                else:
+                                    e9 = {e.get("handle"): e
+                                          for e in (d9.get("entities") or [])}
+                                    l9 = e9.get(li_r.get("handle"))
+                                    p9 = e9.get(pl_r.get("handle"))
+                                    a9 = e9.get(ar_r.get("handle"))
+                                    pb9 = p9.get("bulges") or [] if p9 else []
+                                    if (not l9
+                                            or not near(l9["start"][0], m_ls[0])
+                                            or not near(l9["start"][1], m_ls[1])
+                                            or not near(l9["end"][1], m_le[1])):
+                                        fail.append("mirrorEntity 直线端点未按反射搬动（{0}）".format(
+                                            (l9 or {}).get("start")))
+                                    elif (not p9
+                                            or not near(p9["points"][0][0], m_pp[0])
+                                            or not near(p9["points"][0][1], m_pp[1])
+                                            or len(pb9) != len(m_plb)
+                                            or any(not near(a, b)
+                                                   for a, b in zip(pb9, m_plb))
+                                            or bool(p9.get("closed")) != bool(pl_r.get("closed"))):
+                                        fail.append("mirrorEntity 多段线顶点/凸度取反/闭合不合（{0}/{1}）".format(
+                                            (p9 or {}).get("points"), pb9))
+                                    elif (not a9
+                                            or not near(a9["center"][0], m_ac[0])
+                                            or not near(a9["center"][1], m_ac[1])
+                                            or not near(a9["radius"], ar_r.get("radius") or 0.0)
+                                            or not near(a9.get("startAngle") or 0.0, m_as)
+                                            or not near(a9.get("endAngle") or 0.0, m_ae)):
+                                        fail.append("mirrorEntity 弧圆心/半径/起止角互换不合（{0}）".format(
+                                            (a9 or {}).get("center")))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/十二算子含 addPolyline+addLine/addCircle/addArc"
+        add("G9", "PASS", "编辑回路（setText/十三算子含 addPolyline+addLine/addCircle/addArc"
                           "/moveEntity 平移（含多段线）/setRadius 改半径/setEndpoint 改端点"
                           "/movePolylineVertex 改多段线顶点/removePolylineVertex 删多段线顶点"
                           "/rotateEntity 绕基点旋转（线端点/多段线顶点/弧圆心与起止角）"
                           "/scaleEntity 等比缩放（端点/圆心/顶点/半径/常数宽×k，角度与凸度不动）"
+                          "/mirrorEntity 关于过基点某方位角直线镜像（端点/圆心/顶点反射，"
+                          "弧起止角互换、凸度取反）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 

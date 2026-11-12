@@ -48,6 +48,7 @@ public static partial class Program
             Console.WriteLine("                             movePolylineVertex(改多段线顶点) / removePolylineVertex(删多段线顶点)");
             Console.WriteLine("                             rotateEntity(绕基点旋转)");
             Console.WriteLine("                             scaleEntity(绕基点等比缩放)");
+            Console.WriteLine("                             mirrorEntity(关于过基点某方位角的直线镜像)");
             Console.WriteLine("                       中文值只走文件、不走 argv；可叠 --convert 一步改+转");
             Console.WriteLine("  退出码：0 全绿已落盘 / 1 有枚未落地或自证不合（产物不留）/ 2 用法不合");
             Console.WriteLine();
