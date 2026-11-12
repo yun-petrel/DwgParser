@@ -44,7 +44,8 @@ public static partial class Program
             Console.WriteLine("  --inspect <f.json>   列候选 + 每枚当下可跑的算子（配 --kind/--contains/--limit）");
             Console.WriteLine("  --ops <操作单.json>  批量改写并另存；必配 --output 与 --report");
             Console.WriteLine("                       算子：setText / setAttrib / delete / addMText / addPolyline / addLine / addCircle / addArc");
-            Console.WriteLine("                             moveEntity(平移) / setRadius(改半径) / setEndpoint(改单端点) / movePolylineVertex(改多段线顶点)");
+            Console.WriteLine("                             moveEntity(平移) / setRadius(改半径) / setEndpoint(改单端点)");
+            Console.WriteLine("                             movePolylineVertex(改多段线顶点) / removePolylineVertex(删多段线顶点)");
             Console.WriteLine("                       中文值只走文件、不走 argv；可叠 --convert 一步改+转");
             Console.WriteLine("  退出码：0 全绿已落盘 / 1 有枚未落地或自证不合（产物不留）/ 2 用法不合");
             Console.WriteLine();

@@ -45,6 +45,12 @@ public sealed record SetEndpointOp(ulong Handle, bool IsStart, double X, double 
 /// </summary>
 public sealed record MovePolylineVertexOp(ulong Handle, int Index, double X, double Y) : EditOp(Handle);
 
+/// <summary>
+/// 删掉既有 LWPOLYLINE 的第 Index 个顶点（序号从 0 起）：顶点表删一格，凸度与顶点起止宽
+/// 同步删同一格，其余字段原样。删除后顶点不足两枚（多段线不成立）直接拒。
+/// </summary>
+public sealed record RemovePolylineVertexOp(ulong Handle, int Index) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

@@ -748,12 +748,58 @@ def gate_g9():
                                     elif bool(p4.get("closed")) != bool(pol.get("closed")):
                                         fail.append("movePolylineVertex 回读闭合标志被带跑")
 
+                        # 腿 2e: moveEntity 打多段线（整枚平移）/ removePolylineVertex（删一枚顶点）
+                        polys = [e for e in src_ents
+                                 if (e.get("kind") or "") == "LwPolyline"
+                                 and len(e.get("points") or []) >= 3]
+                        if len(polys) < 2:
+                            fail.append("kindee 缺多段线平移/删顶点腿候选")
+                        else:
+                            pm, pr = polys[0], polys[1]
+                            pm0 = pm["points"]
+                            pr0 = pr["points"]
+                            ops5 = os.path.join(GATE_DIR, "g9ops5.json")
+                            _wjson(ops5, {"ops": [
+                                {"op": "moveEntity", "handle": pm.get("handle"),
+                                 "dx": 10.0, "dy": 5.0},
+                                {"op": "removePolylineVertex", "handle": pr.get("handle"),
+                                 "index": 1},
+                            ]})
+                            out5 = os.path.join(GATE_DIR, "g9out-poly2.dwg")
+                            rep5 = os.path.join(GATE_DIR, "g9rep-poly2.json")
+                            rc7, _ = run([CLI, src2, "--ops", ops5, "--output", out5,
+                                          "--report", rep5], timeout=600)
+                            if rc7 != 0:
+                                fail.append("多段线平移/删顶点单 rc={0}".format(rc7))
+                            else:
+                                re5 = os.path.join(GATE_DIR, "g9re-poly2.json")
+                                rc8, _ = run([CLI, out5, "--json", re5], timeout=600)
+                                d5 = load_json(re5) if rc8 == 0 else None
+                                if d5 is None:
+                                    fail.append("多段线平移/删顶点回读 rc={0}".format(rc8))
+                                else:
+                                    e5 = d5.get("entities") or []
+                                    m5 = next((e for e in e5
+                                               if e.get("handle") == pm.get("handle")), None)
+                                    r5 = next((e for e in e5
+                                               if e.get("handle") == pr.get("handle")), None)
+                                    mp = (m5 or {}).get("points") or []
+                                    rp = (r5 or {}).get("points") or []
+                                    if len(mp) != len(pm0) or not mp or (
+                                            not near(mp[0][0], pm0[0][0] + 10.0)
+                                            or not near(mp[0][1], pm0[0][1] + 5.0)):
+                                        fail.append("moveEntity 打多段线回读首点不合（{0}）".format(mp[:1]))
+                                    elif len(rp) != len(pr0) - 1 or not rp or not near(
+                                            rp[0][0], pr0[0][0]):
+                                        fail.append("removePolylineVertex 回读顶点数/首点不合")
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/九算子含 addPolyline+addLine/addCircle/addArc"
-                          "/moveEntity 平移/setRadius 改半径/setEndpoint 改端点"
-                          "/movePolylineVertex 改多段线顶点/负例 rc=2/edit-attr）")
+        add("G9", "PASS", "编辑回路（setText/十算子含 addPolyline+addLine/addCircle/addArc"
+                          "/moveEntity 平移（含多段线）/setRadius 改半径/setEndpoint 改端点"
+                          "/movePolylineVertex 改多段线顶点/removePolylineVertex 删多段线顶点"
+                          "/负例 rc=2/edit-attr）")
 
 
 # --------------------------------------------------------------------------

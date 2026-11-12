@@ -5,7 +5,7 @@ using DwgParser.Core.Objects;
 
 namespace DwgParser.Core.Format;
 
-public static class DwgEditor
+public static partial class DwgEditor
 {
     public static EditReport Apply(IDwgFile file, IReadOnlyList<EditOp> ops, string outPath,
         DwgVersion? target = null)
@@ -78,7 +78,7 @@ public static class DwgEditor
                         Add(outcomes, i, "addArc", newArcHandle, st, why);
                         break;
                     case MoveEntityOp mv:
-                        why = RegisterMoveEntity(walk, mv, expectedShape);
+                        why = RegisterMoveEntity(walk, mv, expectedShape, expectedPoly);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "moveEntity", mv.Handle, st, why);
                         break;
@@ -96,6 +96,11 @@ public static class DwgEditor
                         why = RegisterMovePolylineVertex(walk, mvp, expectedPoly);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "movePolylineVertex", mvp.Handle, st, why);
+                        break;
+                    case RemovePolylineVertexOp rvp:
+                        why = RegisterRemovePolylineVertex(walk, rvp, expectedPoly);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "removePolylineVertex", rvp.Handle, st, why);
                         break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
@@ -198,6 +203,7 @@ public static class DwgEditor
         SetRadiusOp _ => "setRadius",
         SetEndpointOp _ => "setEndpoint",
         MovePolylineVertexOp _ => "movePolylineVertex",
+        RemovePolylineVertexOp _ => "removePolylineVertex",
         _ => op.GetType().Name,
     };
 
@@ -345,61 +351,6 @@ public static class DwgEditor
         return null;
     }
 
-    /// <summary>
-    /// 改既有 LWPOLYLINE 的一枚顶点：只换顶点表里的一个数对，其余字段（凸度、顶点起止宽、
-    /// 常数宽、厚度、拉伸、高程、闭合、多段线生成标志）原样交给写侧重写。
-    /// 登记的首点/顶点数/闭合与顶点序号四条自证合起来 ≈ 「除该顶点外整枚未走样」。
-    /// </summary>
-    private static string? RegisterMovePolylineVertex(DwgObjectReader.WalkResult walk,
-        MovePolylineVertexOp op, Dictionary<ulong, PolyExpect> expected)
-    {
-        var ent = walk.Entities.Find(e => e.Handle == op.Handle && !e.IsErased);
-        if (ent is null) return $"射程外：h={op.Handle:X} 不是本图里的存活实体。";
-        if (ent.Kind != DwgEntityType.LwPolyline)
-            return $"射程外：movePolylineVertex 只接 LWPOLYLINE，本枚是 {ent.Kind}。";
-        int count = ent.Points.Count;
-        if (count == 0) return $"射程外：h={op.Handle:X} 的顶点表为空。";
-        if (op.Index < 0 || op.Index >= count)
-            return $"射程外：顶点序号 {op.Index} 越界（本枚 {count} 个顶点，合法 0..{count - 1}）。";
-        if (!walk.Records.Any(r => r.Handle == op.Handle))
-            return $"射程外：h={op.Handle:X} 在对象流里没有对应记录（写侧无搬运面）。";
-        var cur = ent.Points[op.Index];
-        if (Math.Abs(cur.X - op.X) <= 1e-12 && Math.Abs(cur.Y - op.Y) <= 1e-12)
-            return "射程外：给定坐标与原顶点一致，几何不变，不落盘。";
-
-        var xs = new double[count];
-        var ys = new double[count];
-        for (int i = 0; i < count; i++) { xs[i] = ent.Points[i].X; ys[i] = ent.Points[i].Y; }
-        xs[op.Index] = op.X;
-        ys[op.Index] = op.Y;
-
-        var poly = new SyntheticPolyline
-        {
-            X = xs,
-            Y = ys,
-            Closed = ent.Closed,
-            PlineGen = ent.PlineGen,
-            Bulges = ent.Bulges.Count > 0 ? ent.Bulges.ToArray() : null,
-            StartWidths = ent.VertexStartWidths.Count > 0 ? ent.VertexStartWidths.ToArray() : null,
-            EndWidths = ent.VertexEndWidths.Count > 0 ? ent.VertexEndWidths.ToArray() : null,
-            HasConstantWidth = ent.ConstantWidth != 0,
-            ConstantWidth = ent.ConstantWidth,
-            HasElevation = ent.Elevation != 0,
-            Elevation = ent.Elevation,
-            HasThickness = ent.Thickness != 0,
-            Thickness = ent.Thickness,
-            HasExtrusion = Math.Abs(ent.ExtrusionZ - 1.0) > 1e-12,
-            ExtrusionX = 0,
-            ExtrusionY = 0,
-            ExtrusionZ = ent.ExtrusionZ,
-        };
-        WriteSideEdits.MarkGeometryEdited(op.Handle,
-            new WriteSideEdits.GeometryEdit(SynthEntityKind.LwPolyline, null, null, null, poly));
-        expected[op.Handle] = new PolyExpect(count, xs[0], ys[0], ent.Closed,
-            op.Index, op.X, op.Y, poly.Bulges);
-        return null;
-    }
-
     /// <summary>直线/圆/弧的回读期望：实体族 + 三个主参数（直线=起点X/起点Y/终点X；圆与弧=心X/心Y/半径）。</summary>
     private readonly record struct ShapeExpect(DwgEntityType Kind, double A, double B, double C,
         double D = double.NaN);
@@ -465,7 +416,7 @@ public static class DwgEditor
     /// 图层、颜色、厚度、起止角等其它字段原样保留（写侧只替换几何段）。
     /// </summary>
     private static string? RegisterMoveEntity(DwgObjectReader.WalkResult walk, MoveEntityOp mv,
-        Dictionary<ulong, ShapeExpect> expected)
+        Dictionary<ulong, ShapeExpect> expected, Dictionary<ulong, PolyExpect> expectedPoly)
     {
         if (!double.IsFinite(mv.Dx) || !double.IsFinite(mv.Dy))
             return "射程外：moveEntity 的位移须为有限值。";
@@ -519,8 +470,27 @@ public static class DwgEditor
                     ar.CenterX, ar.CenterY, ar.Radius);
                 return null;
             }
+            case DwgEntityType.LwPolyline:
+            {
+                // 整枚平移 = 顶点表逐点加位移；凸度、顶点宽度、常数宽、厚度、闭合按读侧值原样带走。
+                int n = e.Points.Count;
+                if (n < 2) return "射程外：该多段线顶点不足两枚，无从平移。";
+                var xs = new double[n];
+                var ys = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    xs[i] = e.Points[i].X + mv.Dx;
+                    ys[i] = e.Points[i].Y + mv.Dy;
+                }
+                var poly = BuildSyntheticPolyline(e, xs, ys);
+                WriteSideEdits.MarkGeometryEdited(mv.Handle,
+                    new WriteSideEdits.GeometryEdit(SynthEntityKind.LwPolyline, null, null, null, poly));
+                expectedPoly[mv.Handle] = new PolyExpect(n, xs[0], ys[0], e.Closed,
+                    Bulges: poly.Bulges);
+                return null;
+            }
             default:
-                return $"射程外：moveEntity 本轮只实证 Line/Circle/Arc（该枚是 {e.Kind}）。";
+                return $"射程外：moveEntity 本轮只实证 Line/Circle/Arc/LwPolyline（该枚是 {e.Kind}）。";
         }
     }
 
@@ -625,7 +595,8 @@ public static class DwgEditor
                 ? $"自证不合：产物回读里 h={o.Handle:X} 仍在场（删除未落盘）。"
                 : null;
         if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"
-            or "moveEntity" or "setRadius" or "setEndpoint" or "movePolylineVertex"))
+            or "moveEntity" or "setRadius" or "setEndpoint" or "movePolylineVertex"
+            or "removePolylineVertex"))
             return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);

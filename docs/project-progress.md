@@ -1,11 +1,11 @@
 # DwgParser 项目进展
 
-> 容量约束：**本档 ≤ 8 KB**。本档只留现势目标、里程碑结论行与未解决项；
-> 每条里程碑的实现细节、取舍理由与当时门禁数据逐字存档在 `docs/history/milestones.md`。
+> 容量约束：**本档 ≤ 8 KB**。只留现势目标、里程碑结论行与未解决项；
+> 实现细节与取舍逐字存档在 `docs/history/milestones.md`。
 
 ## 现势目标（2026-11-12）：前端编辑写回 DWG
 
-ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（平移/改半径/改端点/改多段线顶点，
+ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（平移/改半径/改端点/改或删多段线顶点，
 限 Line/Circle/Arc/LwPolyline）；下一步接前端编辑。
 
 当前基线：`tools/build.ps1` 0 警告 0 错误；十二门 **12/12 PASS**（G7 643/643、
@@ -70,10 +70,11 @@ G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
   基准线归一化到测量轴上；自证 `--dimordinate-check` 入 G10（51→52）。
 - **两线式角度标注（2026-11-12）**：`DANL` 四点定两条线，选角复用 `AngularSpan` 单一决议源；
   自证并入 `--dimangular-check`（G10 调用数不变）；七种标注子类型至此全部有构建器。
-- **写回新增帧（2026-11-12）**：`--ops` 可造 LwPolyline/Line/Circle/Arc 合成帧落盘，
-  回读校验几何；AC1015 链首位宽不足时拒；G9 增腿（AC1024 源 347→350）。
-- **写回改既有几何（2026-11-12）**：`moveEntity`/`setRadius`/`setEndpoint`（限 Line/Circle/Arc）、
-  `movePolylineVertex` 改多段线顶点（凸度/宽度/闭合保真）；几何段整段重编码、其它位不动；入 G9。
+- **写回新增帧（2026-11-12）**：`--ops` 可造 LwPolyline/Line/Circle/Arc 合成帧并回读校验；
+  AC1015 链首位宽不足时拒；G9 增腿。
+- **写回改既有几何（2026-11-12）**：`moveEntity`（含多段线整枚平移）/`setRadius`/`setEndpoint`/
+  `movePolylineVertex` 改顶点/`removePolylineVertex` 删顶点（凸度/宽度/闭合保真）；
+  几何段整段重编码、其它位不动；入 G9。
 
 ## 未解决项
 

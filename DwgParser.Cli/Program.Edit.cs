@@ -261,8 +261,16 @@ public static partial class Program
                         ops.Add(new MovePolylineVertexOp(handle, (int)Num(j, "index"),
                             Num(j, "x"), Num(j, "y")));
                         break;
+                    case "removePolylineVertex":
+                        if (hs is null)
+                        {
+                            err = $"#{i} removePolylineVertex 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new RemovePolylineVertexOp(handle, (int)Num(j, "index")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex）。";
                         return false;
                 }
                 i++;
