@@ -27,6 +27,7 @@ public static partial class Program
             Console.WriteLine("  --writeback-probe    落盘前提画像：句柄空间/实体分布/写回缺口（只读诊断）");
             Console.WriteLine("  --dimlinear-check    标注自证（线性 + 对齐）：构建器 -> 渲染器往返核对（只读，失败非零退出）");
             Console.WriteLine("  --dimradial-check    标注自证（半径/直径）：构建器 -> 渲染器往返核对（只读，失败非零退出）");
+            Console.WriteLine("  --dimangular-check   标注自证（角度）：构建器 -> 渲染器往返核对，含内角/外角选角（只读，失败非零退出）");
             Console.WriteLine("  --json <file.json>   导出实体/图层/块的结构化 JSON（隐含 --entities，供真值比对）");
             Console.WriteLine("  --svg <file.svg>     渲染为 SVG（隐含 --entities）");
             Console.WriteLine("  --acis <file.sab>    导出 R2013+ ACIS 三族外置于 AcDs 数据树的几何负载（隐含 --entities）");
@@ -54,6 +55,7 @@ public static partial class Program
 
         if (args.Contains("--dimlinear-check")) return DimensionLinearCheck.Run();
         if (args.Contains("--dimradial-check")) return DimensionRadialCheck.Run();
+        if (args.Contains("--dimangular-check")) return DimensionAngularCheck.Run();
 
         string? opsPath = GetOption(args, "--ops");
         if (opsPath != null)

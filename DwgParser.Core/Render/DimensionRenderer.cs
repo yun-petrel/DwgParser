@@ -149,19 +149,33 @@ public static class DimensionRenderer
 
     private const double ReadableEps = 1e-9;
 
-    private static string ResolveText(DwgEntity e, string prefix, DwgObjectReader.DimStyleInfo? style)
+    /// <summary>
+    /// 角度标注的量值口径：DWG 的 act_measurement 对角度存的是弧度，图面上显示的是度 + 度符号。
+    /// 长度类标注直接显示原值，所以这里只在角度分支上换算。
+    /// </summary>
+    private static string FormatAngle(double rad)
     {
-        string raw = e.TextValue ?? "";
-        string main = raw.Length == 0 ? prefix + FormatMeasurement(e.Measurement)
-            : raw.Contains("<>") ? raw.Replace("<>", prefix + FormatMeasurement(e.Measurement))
-            : raw;
-        return main + FormatAlt(e, prefix, style);
+        if (!double.IsFinite(rad)) return "";
+        return FormatMeasurement(rad * 180.0 / Math.PI) + "°";
     }
 
-    private static string FormatAlt(DwgEntity e, string prefix, DwgObjectReader.DimStyleInfo? st)
+    private static string ResolveText(DwgEntity e, string prefix, DwgObjectReader.DimStyleInfo? style,
+        bool angular = false)
+    {
+        string raw = e.TextValue ?? "";
+        string measured = angular ? FormatAngle(e.Measurement) : FormatMeasurement(e.Measurement);
+        string main = raw.Length == 0 ? prefix + measured
+            : raw.Contains("<>") ? raw.Replace("<>", prefix + measured)
+            : raw;
+        return main + FormatAlt(e, prefix, style, angular);
+    }
+
+    private static string FormatAlt(DwgEntity e, string prefix, DwgObjectReader.DimStyleInfo? st,
+        bool angular = false)
     {
         if (st is null || st.Dimalt == 0) return "";
         double alt = e.Measurement * st.Dimaltf;
+        if (angular) alt = alt * 180.0 / Math.PI; // 备用单位同样是「度」而不是弧度
         if (!double.IsFinite(alt)) return "";
         if (st.Dimaltrnd > 0) alt = Math.Round(alt / st.Dimaltrnd) * st.Dimaltrnd;
         int dec = st.TailDecoded ? st.Dimadec : st.Dimaltd;
@@ -402,17 +416,43 @@ public static class DimensionRenderer
     }
 
 
+    /// <summary>
+    /// 角度标注的扫角解算：把两条边的方位角与标注弧方位角规整到同一圈内，取包含标注弧点的那一段。
+    /// 返回的 (Lo, Hi) 跨度就是标注要表达的夹角（弧度）；跨度 ≈0（两边同向）或 ≈2π（反向重合）属退化。
+    ///
+    /// 渲染与构建器共用这一处：角度标注「选哪一侧的角」全靠标注弧点落在哪一段决定，
+    /// 这是最容易长出两套口径的地方，必须单一决议源。
+    /// </summary>
+    public static (double Lo, double Hi) AngularSpan(Vec2 vertex, Vec2 x1, Vec2 x2, Vec2 def)
+    {
+        double a1 = Math.Atan2(x1.Y - vertex.Y, x1.X - vertex.X);
+        double a2 = Math.Atan2(x2.Y - vertex.Y, x2.X - vertex.X);
+        double ad = Math.Atan2(def.Y - vertex.Y, def.X - vertex.X);
+        return AngularSpanOf(a1, a2, ad);
+    }
+
+    /// <summary>扫角跨度是否构成一个可画的角。</summary>
+    public static bool IsSpanValid(double lo, double hi)
+        => hi - lo >= 1e-9 && hi - lo <= 2 * Math.PI - 1e-9;
+
+    private static (double Lo, double Hi) AngularSpanOf(double a1, double a2, double ad)
+    {
+        double lo = Math.Min(a1, a2), hi = Math.Max(a1, a2);
+
+        // 两条边张开一个角，把它们切出两段：内角 [lo, hi]，外角 [hi, lo + 2π]（跨 0 点的那段）。
+        // 标注弧点落在哪段就标哪个角——这正是 CAD 里把弧拖到角内/角外切换钝锐的语义。
+        // 早先的做法是把 a1/a2 往 ad 附近「挪半圈」，只在 ad 紧贴某一侧时结果正确，
+        // 一旦 ad 明显落在两段之间（例如边在 0°/90°、弧在 135°）就会拼出 405° 这种跨度，
+        // 被下面的跨度校验判为非法而整枚标注不渲染。改为按区间归属直接二选一，只此一处判断。
+        if (ad >= lo && ad <= hi) return (lo, hi);
+        return (hi, lo + 2 * Math.PI);
+    }
+
     private static void FillAngular(DimShape shape, Vec2 v, Vec2 x1, Vec2 x2,
         double a1, double a2, double ad, double r, DwgEntity e, DwgObjectReader.DimStyleInfo? style)
     {
-        while (a1 - ad > Math.PI) a1 -= 2 * Math.PI;
-        while (a1 - ad < -Math.PI) a1 += 2 * Math.PI;
-        while (a2 - ad > Math.PI) a2 -= 2 * Math.PI;
-        while (a2 - ad < -Math.PI) a2 += 2 * Math.PI;
-        double lo = Math.Min(a1, a2), hi = Math.Max(a1, a2);
-        if (ad > hi) hi += 2 * Math.PI;
-        else if (ad < lo) lo -= 2 * Math.PI;
-        if (hi - lo < 1e-9 || hi - lo > 2 * Math.PI - 1e-9) return;
+        var (lo, hi) = AngularSpanOf(a1, a2, ad);
+        if (!IsSpanValid(lo, hi)) return;
 
         const int seg = 48;
         Vec2 prev = new Vec2(v.X + r * Math.Cos(lo), v.Y + r * Math.Sin(lo));
@@ -463,6 +503,7 @@ public static class DimensionRenderer
             Math.Atan2(x1.Y - cen.Y, x1.X - cen.X),
             Math.Atan2(x2.Y - cen.Y, x2.X - cen.X),
             Math.Atan2(def.Y - cen.Y, def.X - cen.X), r, e, style);
+        if (shape.Lines.Count > 0) shape.Text = ResolveText(e, "", style, angular: true);
         return shape.Lines.Count > 0 ? shape : null;
     }
 
@@ -486,6 +527,7 @@ public static class DimensionRenderer
         FillAngular(shape, v, x1, x2,
             Math.Atan2(x1.Y - v.Y, x1.X - v.X),
             Math.Atan2(x2.Y - v.Y, x2.X - v.X), ad, r, e, style);
+        if (shape.Lines.Count > 0) shape.Text = ResolveText(e, "", style, angular: true);
         return shape.Lines.Count > 0 ? shape : null;
     }
 

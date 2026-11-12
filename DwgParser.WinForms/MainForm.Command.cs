@@ -312,6 +312,11 @@ internal sealed partial class MainForm
                 BeginRadialDim(diametric: true);
                 break;
 
+            case "DAN":
+            case "DIMANGULAR":
+                BeginDraw(DrawKind.DimAngular);
+                break;
+
             case "L":
             case "LINE":
                 BeginDraw(DrawKind.Line);

@@ -6,7 +6,7 @@ using DwgParser.Core.Render;
 
 namespace DwgParser.WinForms;
 
-internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear, DimAligned }
+internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear, DimAligned, DimAngular }
 
 /// <summary>
 /// 三点弧的几何解算。绘图与拖动预览共用同一套解算，避免"预览画出来的弧"与"落点建出来的弧"不一致。
@@ -102,6 +102,8 @@ internal sealed partial class DwgCanvas
     {
         DrawKind.Line or DrawKind.Circle or DrawKind.Rect => 2,
         DrawKind.Arc or DrawKind.DimLinear or DrawKind.DimAligned => 3,
+        // 角度标注四点：顶点 → 第一条边端点 → 第二条边端点 → 标注弧位置
+        DrawKind.DimAngular => 4,
         _ => 0 // PLINE 点数不设上限，靠 Enter / Esc / 右键收尾
     };
 
@@ -273,6 +275,26 @@ internal sealed partial class DwgCanvas
                 if (DimensionRenderer.Plan(dim) is not { } dimShape) break;
                 foreach (var (a, b) in dimShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
                 DrawLabel(g, cs.X + 10, cs.Y - 24, dimShape.Text);
+                break;
+            }
+
+            case DrawKind.DimAngular:
+            {
+                if (_drawPoints.Count == 0) break;
+                var vertex = ScreenOf(_drawPoints[0]);
+                // 顶点到已取各边端点的连线：让用户看清角的两条边落在哪
+                for (int i = 1; i < _drawPoints.Count; i++) g.DrawLine(pen, vertex, ScreenOf(_drawPoints[i]));
+                if (_drawPoints.Count < 3)
+                {
+                    g.DrawLine(pen, vertex, cs);
+                    break;
+                }
+                // 三点齐了：按光标位置预览真实角度标注，选哪一侧的角所见即所得
+                if (!DimensionAngularBuilder.TryBuild(_drawPoints[0], _drawPoints[1], _drawPoints[2], cur,
+                        out var angDim, out _) || angDim is null) break;
+                if (DimensionRenderer.Plan(angDim) is not { } angShape) break;
+                foreach (var (a, b) in angShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
+                DrawLabel(g, cs.X + 10, cs.Y - 24, angShape.Text);
                 break;
             }
 

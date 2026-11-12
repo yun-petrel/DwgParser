@@ -64,6 +64,7 @@ internal sealed partial class MainForm
             DrawKind.Pline => "PLINE：指定起点（Enter / Esc / 右键结束）",
             DrawKind.DimLinear => "DIMLINEAR：指定第一条延伸线原点（Esc 取消）",
             DrawKind.DimAligned => "DIMALIGNED：指定第一条延伸线原点（Esc 取消）",
+            DrawKind.DimAngular => "DIMANGULAR：指定角的顶点（顶点 → 第一边端点 → 第二边端点 → 标注弧位置）",
             _ => "ARC：指定起点（三点弧：起点 → 弧上一点 → 终点）"
         };
     }
@@ -76,9 +77,14 @@ internal sealed partial class MainForm
         var entity = BuildDrawnEntity(kind, points);
         if (entity is null)
         {
-            _statusCursor.Text = kind is DrawKind.DimLinear or DrawKind.DimAligned
-                ? $"{KindName(kind)}：两点重合或标注方向没有间距，未创建"
-                : $"{KindName(kind)}：取点无效（零长度、零半径或三点共线），已忽略";
+            _statusCursor.Text = kind switch
+            {
+                DrawKind.DimLinear or DrawKind.DimAligned
+                    => $"{KindName(kind)}：两点重合或标注方向没有间距，未创建",
+                DrawKind.DimAngular
+                    => $"{KindName(kind)}：两边共线或标注弧位置与顶点重合，未创建",
+                _ => $"{KindName(kind)}：取点无效（零长度、零半径或三点共线），已忽略"
+            };
             return;
         }
 
@@ -112,6 +118,7 @@ internal sealed partial class MainForm
         DrawKind.Pline => "PLINE",
         DrawKind.DimLinear => "DIMLINEAR",
         DrawKind.DimAligned => "DIMALIGNED",
+        DrawKind.DimAngular => "DIMANGULAR",
         _ => "ARC"
     };
 
@@ -191,6 +198,16 @@ internal sealed partial class MainForm
                 dim.ColorIndex = e.ColorIndex;      // 跟随层色，与其它绘图命令一致
                 dim.LayerHandle = e.LayerHandle;
                 return dim;
+            }
+
+            case DrawKind.DimAngular:
+            {
+                if (points.Count < 4) return null;
+                if (!DimensionAngularBuilder.TryBuild(points[0], points[1], points[2], points[3],
+                        out var angDim, out _) || angDim is null) return null;
+                angDim.ColorIndex = e.ColorIndex;
+                angDim.LayerHandle = e.LayerHandle;
+                return angDim;
             }
 
             default:

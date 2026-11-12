@@ -616,6 +616,7 @@ def gate_g10():
         # 标注自证不依赖具体图纸内容（构建器 + 渲染器纯几何往返），跑一次即可
         tasks.append((zero.get("stem"), src_of(zero), ["--dimlinear-check"]))
         tasks.append((zero.get("stem"), src_of(zero), ["--dimradial-check"]))
+        tasks.append((zero.get("stem"), src_of(zero), ["--dimangular-check"]))
 
     acis = next((f for f in fx if f.get("sourceVersion") == "AC1027"
                  and os.path.exists(src_of(f))), None)
@@ -637,7 +638,7 @@ def gate_g10():
         add("G10", "FAIL", "; ".join(fail))
     else:
         add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize/writeback-probe"
-                           "/dimlinear-check 含对齐 /dimradial-check 含直径 + acis/preview）"
+                           "/dimlinear-check 含对齐 /dimradial-check 含直径 /dimangular-check 含内角外角 + acis/preview）"
                            "全 rc=0（{0} 次调用，并行 {1} 路）".format(len(tasks), workers))
 
 
