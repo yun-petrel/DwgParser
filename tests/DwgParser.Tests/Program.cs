@@ -309,6 +309,40 @@ dupPl.Bulges.Add(0);
 dupPl.Bulges.Add(0);
 Ok(DwgParser.WinForms.EntityOffset.Offset(dupPl, new Vec2(0, 5)) is null, "含重合点：偏移返回 null");
 
+// 「过点」不变量：副本必须真的过通过点。直线/射线/构造线分支曾用叉积取号（与左法向投影差一负号），
+// 副本落到通过点的反侧、偏离 2 倍距离；多段线分支一直用投影。两侧对称 + 过点断言把这条口径钉住。
+var ln0 = new DwgEntity { Handle = 23, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+var offLnPos = DwgParser.WinForms.EntityOffset.Offset(ln0, new Vec2(4, 3));
+Ok(offLnPos is not null, "直线：返回副本");
+Ok(DwgParser.WinForms.EntityOffset.DistanceTo(offLnPos!, new Vec2(4, 3)) is { } dLnPos && dLnPos < 1e-9,
+   "直线：副本过通过点（y=3 侧，最近距离 0）");
+Ok(Math.Abs(offLnPos!.Start.Y - 3) < 1e-9 && Math.Abs(offLnPos.End.Y - 3) < 1e-9,
+   "直线：副本落在通过点所在一侧（y=3）");
+Ok(Math.Abs(offLnPos.Start.X - ln0.Start.X) < 1e-9 && Math.Abs(offLnPos.End.X - ln0.End.X) < 1e-9,
+   "直线：平移不改长度与方向");
+var offLnNeg = DwgParser.WinForms.EntityOffset.Offset(ln0, new Vec2(4, -3));
+Ok(offLnNeg is not null && Math.Abs(offLnNeg!.Start.Y + 3) < 1e-9
+   && DwgParser.WinForms.EntityOffset.DistanceTo(offLnNeg, new Vec2(4, -3)) is { } dLnNeg && dLnNeg < 1e-9,
+   "直线：负侧同样过点（y=-3），两侧对称");
+
+var ray0 = new DwgEntity { Handle = 24, Kind = DwgEntityType.Ray, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+var offRay = DwgParser.WinForms.EntityOffset.Offset(ray0, new Vec2(2, -5));
+Ok(offRay is not null && Math.Abs(offRay!.Start.Y + 5) < 1e-9
+   && DwgParser.WinForms.EntityOffset.DistanceTo(offRay, new Vec2(2, -5)) is { } dRay && dRay < 1e-9,
+   "射线：副本过通过点（y=-5）");
+
+var xln0 = new DwgEntity { Handle = 25, Kind = DwgEntityType.XLine, Start = new Vec2(0, 0), End = new Vec2(0, 10) };
+var offXln = DwgParser.WinForms.EntityOffset.Offset(xln0, new Vec2(7, 2));
+Ok(offXln is not null && Math.Abs(offXln!.Start.X - 7) < 1e-9
+   && DwgParser.WinForms.EntityOffset.DistanceTo(offXln, new Vec2(7, 2)) is { } dXln && dXln < 1e-9,
+   "构造线：副本过通过点（x=7）");
+
+// 多段线口径同步：整圈外偏 2 后，通过点到副本的最近距离必须是 0
+var offSq2 = DwgParser.WinForms.EntityOffset.Offset(sq, new Vec2(-2, 5));
+Ok(offSq2 is not null
+   && DwgParser.WinForms.EntityOffset.DistanceTo(offSq2!, new Vec2(-2, 5)) is { } dSq2 && dSq2 < 1e-9,
+   "正方形：副本过通过点（最近距离 0）");
+
 Console.WriteLine("== 合并几何（EntityJoin 直线族） ==");
 var jnA = new DwgEntity { Handle = 30, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
 var jnB = new DwgEntity { Handle = 31, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(10, 0) };

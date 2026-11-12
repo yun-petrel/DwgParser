@@ -56,12 +56,15 @@ internal static partial class EntityOffset
                 double len = Math.Sqrt(dx * dx + dy * dy);
                 if (!double.IsFinite(len) || len < 1e-12) return null;
 
-                // 有符号距离（叉积 / 长度）：符号即决定偏到哪一侧，平移 signed 刚好过通过点
-                double signed = ((through.X - source.Start.X) * dy
-                                 - (through.Y - source.Start.Y) * dx) / len;
+                // 有符号距离 = 通过点在左法向 n = (-dy, dx)/len 上的投影。
+                // 沿 n 平移这个量，副本才真的过通过点 —— 这是「过点」的客观语义。
+                // 此处曾写叉积 (T-A)×d/len 取号，与左法向投影差一个负号：副本会落到通过点的反侧、
+                // 偏离 2 倍距离，且与多段线分支的 SignedSideTo（投影）口径不一致。已修正并加实测断言。
+                double nx = -dy / len, ny = dx / len;
+                double signed = (through.X - source.Start.X) * nx
+                                + (through.Y - source.Start.Y) * ny;
                 if (!double.IsFinite(signed) || Math.Abs(signed) < 1e-9) return null;
 
-                double nx = -dy / len, ny = dx / len;
                 double ox = signed * nx, oy = signed * ny;
 
                 var line = source.Clone();
