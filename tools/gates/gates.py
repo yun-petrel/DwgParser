@@ -47,6 +47,7 @@ from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -793,13 +794,106 @@ def gate_g9():
                                             rp[0][0], pr0[0][0]):
                                         fail.append("removePolylineVertex 回读顶点数/首点不合")
 
+                        # 腿 2f: rotateEntity（绕基点旋转：直线端点 / 多段线顶点 / 弧圆心与起止角）
+                        li_r = next((e for e in src_ents
+                                     if (e.get("kind") or "") == "Line"), None)
+                        pl_r = next((e for e in src_ents
+                                     if (e.get("kind") or "") == "LwPolyline"
+                                     and len(e.get("points") or []) >= 2), None)
+                        ar_r = next((e for e in src_ents
+                                     if (e.get("kind") or "") == "Arc"), None)
+                        if not li_r or not pl_r or not ar_r:
+                            fail.append("kindee 缺 rotateEntity 腿候选（Line/LwPolyline/Arc）")
+                        else:
+                            bx0, by0, deg0 = 0.0, 0.0, 90.0
+                            th = math.radians(deg0)
+                            cs, sn = math.cos(th), math.sin(th)
+
+                            def _rot(x, y, _bx=bx0, _by=by0, _cs=cs, _sn=sn):
+                                return (_bx + (x - _bx) * _cs - (y - _by) * _sn,
+                                        _by + (x - _bx) * _sn + (y - _by) * _cs)
+
+                            ls0 = _rot(li_r["start"][0], li_r["start"][1])
+                            le0 = _rot(li_r["end"][0], li_r["end"][1])
+                            pp0 = _rot(pl_r["points"][0][0], pl_r["points"][0][1])
+                            ac0 = _rot(ar_r["center"][0], ar_r["center"][1])
+                            two_pi = 2.0 * math.pi
+                            sa0 = (ar_r["startAngle"] + th) % two_pi
+                            ea0 = (ar_r["endAngle"] + th) % two_pi
+                            ops6 = os.path.join(GATE_DIR, "g9ops6.json")
+                            _wjson(ops6, {"ops": [
+                                {"op": "rotateEntity", "handle": li_r.get("handle"),
+                                 "bx": bx0, "by": by0, "angle": deg0},
+                                {"op": "rotateEntity", "handle": pl_r.get("handle"),
+                                 "bx": bx0, "by": by0, "angle": deg0},
+                                {"op": "rotateEntity", "handle": ar_r.get("handle"),
+                                 "bx": bx0, "by": by0, "angle": deg0},
+                            ]})
+                            out6 = os.path.join(GATE_DIR, "g9out-rot.dwg")
+                            rep6 = os.path.join(GATE_DIR, "g9rep-rot.json")
+                            rc9, _ = run([CLI, src2, "--ops", ops6, "--output", out6,
+                                          "--report", rep6], timeout=600)
+                            if rc9 != 0:
+                                fail.append("旋转单 rc={0}".format(rc9))
+                            else:
+                                re6 = os.path.join(GATE_DIR, "g9re-rot.json")
+                                rcA, _ = run([CLI, out6, "--json", re6], timeout=600)
+                                d6 = load_json(re6) if rcA == 0 else None
+                                if d6 is None:
+                                    fail.append("旋转回读 rc={0}".format(rcA))
+                                else:
+                                    e6 = {e.get("handle"): e for e in (d6.get("entities") or [])}
+                                    l6 = e6.get(li_r.get("handle"))
+                                    p6 = e6.get(pl_r.get("handle"))
+                                    a6 = e6.get(ar_r.get("handle"))
+                                    if (not l6
+                                            or not near(l6["start"][0], ls0[0])
+                                            or not near(l6["start"][1], ls0[1])
+                                            or not near(l6["end"][0], le0[0])):
+                                        fail.append("rotateEntity 直线端点回读不合（{0}）".format(
+                                            (l6 or {}).get("start")))
+                                    elif (not p6
+                                            or not near(p6["points"][0][0], pp0[0])
+                                            or not near(p6["points"][0][1], pp0[1])
+                                            or len(p6.get("bulges") or [])
+                                            != len(pl_r.get("bulges") or [])
+                                            or bool(p6.get("closed")) != bool(pl_r.get("closed"))):
+                                        fail.append("rotateEntity 多段线首点/凸度/闭合不合")
+                                    elif (not a6
+                                            or not near(a6["center"][0], ac0[0])
+                                            or not near(a6["center"][1], ac0[1])
+                                            or not near(a6.get("startAngle") or 0.0, sa0)
+                                            or not near(a6.get("endAngle") or 0.0, ea0)):
+                                        fail.append("rotateEntity 弧圆心/起止角不合（{0}）".format(
+                                            (a6 or {}).get("center")))
+
+                            # 腿 2f-负例: 整圈旋转必须被拒且不落盘
+                            ops7 = os.path.join(GATE_DIR, "g9ops7.json")
+                            _wjson(ops7, {"ops": [
+                                {"op": "rotateEntity", "handle": li_r.get("handle"),
+                                 "bx": bx0, "by": by0, "angle": 360},
+                            ]})
+                            out7 = os.path.join(GATE_DIR, "g9out-rot-neg.dwg")
+                            rep7 = os.path.join(GATE_DIR, "g9rep-rot-neg.json")
+                            rcB, _ = run([CLI, src2, "--ops", ops7, "--output", out7,
+                                          "--report", rep7], timeout=600)
+                            if rcB == 0:
+                                fail.append("整圈旋转负例未拒（rc=0）")
+                            else:
+                                g7 = load_json(rep7) or {}
+                                oc7 = (g7.get("outcomes") or [{}])[0]
+                                if oc7.get("status") != "Rejected":
+                                    fail.append("整圈旋转负例状态非 Rejected（{0}）".format(
+                                        oc7.get("status")))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/十算子含 addPolyline+addLine/addCircle/addArc"
+        add("G9", "PASS", "编辑回路（setText/十一算子含 addPolyline+addLine/addCircle/addArc"
                           "/moveEntity 平移（含多段线）/setRadius 改半径/setEndpoint 改端点"
                           "/movePolylineVertex 改多段线顶点/removePolylineVertex 删多段线顶点"
-                          "/负例 rc=2/edit-attr）")
+                          "/rotateEntity 绕基点旋转（线端点/多段线顶点/弧圆心与起止角）"
+                          "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 
 # --------------------------------------------------------------------------

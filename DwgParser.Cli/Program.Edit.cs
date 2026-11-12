@@ -269,8 +269,17 @@ public static partial class Program
                         }
                         ops.Add(new RemovePolylineVertexOp(handle, (int)Num(j, "index")));
                         break;
+                    case "rotateEntity":
+                        if (hs is null)
+                        {
+                            err = $"#{i} rotateEntity 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new RotateEntityOp(handle, Num(j, "bx"), Num(j, "by"),
+                            Num(j, "angle")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity）。";
                         return false;
                 }
                 i++;

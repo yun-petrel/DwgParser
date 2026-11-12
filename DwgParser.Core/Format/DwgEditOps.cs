@@ -51,6 +51,15 @@ public sealed record MovePolylineVertexOp(ulong Handle, int Index, double X, dou
 /// </summary>
 public sealed record RemovePolylineVertexOp(ulong Handle, int Index) : EditOp(Handle);
 
+/// <summary>
+/// 绕基点 (BaseX, BaseY) 按 AngleDeg（**度**，逆时针为正）旋转一枚既有实体。
+/// 本轮实证 Line / Circle / Arc / LwPolyline：直线两端点、圆心、多段线顶点表全体旋转；
+/// 圆弧的起止方位角各加 θ（归一化到 [0,2π)）；半径、凸度、顶点宽度、厚度等长度量一律不动。
+/// 写侧与 <see cref="MoveEntityOp"/> 同一条几何段整段重编码通路。
+/// </summary>
+public sealed record RotateEntityOp(ulong Handle, double BaseX, double BaseY,
+    double AngleDeg) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

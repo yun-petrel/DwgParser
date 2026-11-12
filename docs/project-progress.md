@@ -5,7 +5,7 @@
 
 ## 现势目标（2026-11-12）：前端编辑写回 DWG
 
-ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（平移/改半径/改端点/改或删多段线顶点，
+ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（平移/旋转/改半径/改端点/多段线顶点改删，
 限 Line/Circle/Arc/LwPolyline）；下一步接前端编辑。
 
 当前基线：`tools/build.ps1` 0 警告 0 错误；十二门 **12/12 PASS**（G7 643/643、
@@ -73,8 +73,8 @@ G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
 - **写回新增帧（2026-11-12）**：`--ops` 可造 LwPolyline/Line/Circle/Arc 合成帧并回读校验；
   AC1015 链首位宽不足时拒；G9 增腿。
 - **写回改既有几何（2026-11-12）**：`moveEntity`（含多段线整枚平移）/`setRadius`/`setEndpoint`/
-  `movePolylineVertex` 改顶点/`removePolylineVertex` 删顶点（凸度/宽度/闭合保真）；
-  几何段整段重编码、其它位不动；入 G9。
+  `movePolylineVertex` 改顶点/`removePolylineVertex` 删顶点/`rotateEntity` 绕基点旋转
+  （线端点/圆心/弧起止角归一 2π/多段线顶点全转）；几何段整段重编码；入 G9（十一算子）。
 
 ## 未解决项
 
