@@ -645,11 +645,67 @@ def gate_g9():
                                 fail.append("kindee moveEntity 回读起点未按位移平移（{0}，源 {1}）".format(
                                     me.get("start"), se.get("start")))
 
+                        # 腿 2c: setRadius / setEndpoint（细粒度几何改写，独立单）
+                        insp4_path = os.path.join(GATE_DIR, "g9inspect-circle.json")
+                        rcC, _ = run([CLI, src2, "--inspect", insp4_path, "--kind", "Circle",
+                                      "--limit", "4"], timeout=600)
+                        insp4 = load_json(insp4_path) if rcC == 0 else None
+                        ci = next((c for c in (insp4 or {}).get("candidates") or []), None)
+                        src_ents = (base2 or {}).get("entities") or []
+                        sc = next((e for e in src_ents
+                                   if e.get("handle") == (ci or {}).get("handle")), None)
+                        sl = next((e for e in src_ents
+                                   if e.get("handle") == ln.get("handle")), None)
+                        if not ci or not sc or not sl:
+                            fail.append("kindee 缺 setRadius/setEndpoint 腿候选或基线实体")
+                        else:
+                            new_r = (sc.get("radius") or 0) * 2.0
+                            nx = sl["start"][0] + 1.0
+                            ny = sl["start"][1] + 1.0
+                            ops3 = os.path.join(GATE_DIR, "g9ops3.json")
+                            _wjson(ops3, {"ops": [
+                                {"op": "setRadius", "handle": ci.get("handle"),
+                                 "radius": new_r},
+                                {"op": "setEndpoint", "handle": ln.get("handle"),
+                                 "end": "start", "x": nx, "y": ny},
+                            ]})
+                            out3 = os.path.join(GATE_DIR, "g9out-geom.dwg")
+                            rep3 = os.path.join(GATE_DIR, "g9rep-geom.json")
+                            rc3, _ = run([CLI, src2, "--ops", ops3, "--output", out3,
+                                          "--report", rep3], timeout=600)
+                            if rc3 != 0:
+                                fail.append("geom 细粒度单 rc={0}".format(rc3))
+                            else:
+                                rp3 = load_json(rep3) or {}
+                                bd3 = [o for o in (rp3.get("outcomes") or [])
+                                       if o.get("status") != "Applied"]
+                                if bd3:
+                                    fail.append("geom 细粒度未全 Applied: " + ";".join(
+                                        "{0}:{1}".format(o.get("op"), o.get("reason"))
+                                        for o in bd3))
+                                re3 = os.path.join(GATE_DIR, "g9re-geom.json")
+                                rc4, _ = run([CLI, out3, "--json", re3], timeout=600)
+                                d3 = load_json(re3) if rc4 == 0 else None
+                                if d3 is None:
+                                    fail.append("geom 回读 rc={0}".format(rc4))
+                                else:
+                                    e3 = d3.get("entities") or []
+                                    c3 = next((e for e in e3
+                                               if e.get("handle") == ci.get("handle")), None)
+                                    l3 = next((e for e in e3
+                                               if e.get("handle") == ln.get("handle")), None)
+                                    if not c3 or abs((c3.get("radius") or 0) - new_r) > 1e-9:
+                                        fail.append("setRadius 回读半径不合（{0} vs {1}）".format(
+                                            (c3 or {}).get("radius"), new_r))
+                                    elif not l3 or not near(l3["start"][0], nx)                                             or not near(l3["start"][1], ny):
+                                        fail.append("setEndpoint 回读起点不合（{0} vs ({1},{2})）".format(
+                                            (l3 or {}).get("start"), nx, ny))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/七算子含 addPolyline+addLine/addCircle/addArc"
-                          "/moveEntity 改既有几何/负例 rc=2/edit-attr）")
+        add("G9", "PASS", "编辑回路（setText/八算子含 addPolyline+addLine/addCircle/addArc"
+                          "/moveEntity 平移/setRadius 改半径/setEndpoint 改端点/负例 rc=2/edit-attr）")
 
 
 # --------------------------------------------------------------------------

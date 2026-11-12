@@ -223,8 +223,37 @@ public static partial class Program
                         }
                         ops.Add(new MoveEntityOp(handle, Num(j, "dx"), Num(j, "dy")));
                         break;
+                    case "setRadius":
+                        if (hs is null)
+                        {
+                            err = $"#{i} setRadius 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new SetRadiusOp(handle, Num(j, "radius")));
+                        break;
+                    case "setEndpoint":
+                        if (hs is null)
+                        {
+                            err = $"#{i} setEndpoint 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        {
+                            TryStr(j, "end", out string? ew);
+                            string whichEnd = ew ?? "start";
+                            if (whichEnd is not ("start" or "end"))
+                            {
+                                err = $"#{i} setEndpoint 的 end 只接 start/end（收到「{whichEnd}」）。";
+                                return false;
+                            }
+                            double? ez = j.TryGetProperty("z", out var zv)
+                                         && zv.ValueKind == JsonValueKind.Number
+                                ? zv.GetDouble() : null;
+                            ops.Add(new SetEndpointOp(handle, whichEnd == "start",
+                                Num(j, "x"), Num(j, "y"), ez));
+                        }
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint）。";
                         return false;
                 }
                 i++;

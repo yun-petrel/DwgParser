@@ -25,6 +25,19 @@ public sealed record AddPolylineOp(double[] X, double[] Y, bool Closed,
 /// </summary>
 public sealed record MoveEntityOp(ulong Handle, double Dx, double Dy) : EditOp(Handle);
 
+/// <summary>
+/// 改一枚既有 Circle / Arc 的半径（圆心、厚度、起止角一律不动）。
+/// 写侧走几何段整段重编码，与 <see cref="MoveEntityOp"/> 同一条通路。
+/// </summary>
+public sealed record SetRadiusOp(ulong Handle, double Radius) : EditOp(Handle);
+
+/// <summary>
+/// 改一枚既有 Line 的某一端（IsStart 为 true 改起点，否则改终点）。
+/// 只动该端三个坐标，另一端原样；Z 为 null 表示沿用该端原有的 Z。
+/// </summary>
+public sealed record SetEndpointOp(ulong Handle, bool IsStart, double X, double Y,
+    double? Z) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

@@ -82,6 +82,16 @@ public static class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "moveEntity", mv.Handle, st, why);
                         break;
+                    case SetRadiusOp sr:
+                        why = RegisterSetRadius(walk, sr, expectedShape);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "setRadius", sr.Handle, st, why);
+                        break;
+                    case SetEndpointOp se:
+                        why = RegisterSetEndpoint(walk, se, expectedShape);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "setEndpoint", se.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -180,6 +190,8 @@ public static class DwgEditor
         AddCircleOp _ => "addCircle",
         AddArcOp _ => "addArc",
         MoveEntityOp _ => "moveEntity",
+        SetRadiusOp _ => "setRadius",
+        SetEndpointOp _ => "setEndpoint",
         _ => op.GetType().Name,
     };
 
@@ -324,7 +336,8 @@ public static class DwgEditor
     }
 
     /// <summary>直线/圆/弧的回读期望：实体族 + 三个主参数（直线=起点X/起点Y/终点X；圆与弧=心X/心Y/半径）。</summary>
-    private readonly record struct ShapeExpect(DwgEntityType Kind, double A, double B, double C);
+    private readonly record struct ShapeExpect(DwgEntityType Kind, double A, double B, double C,
+        double D = double.NaN);
 
     private static string? RegisterAddLine(IDwgFile file, DwgVersion target,
         DwgObjectReader.WalkResult walk, AddLineOp l, Dictionary<ulong, ShapeExpect> expected,
@@ -446,6 +459,93 @@ public static class DwgEditor
         }
     }
 
+    /// <summary>
+    /// 改既有 Circle / Arc 的半径：圆心、厚度、起止角原样，只换半径。
+    /// </summary>
+    private static string? RegisterSetRadius(DwgObjectReader.WalkResult walk, SetRadiusOp op,
+        Dictionary<ulong, ShapeExpect> expected)
+    {
+        if (!double.IsFinite(op.Radius) || op.Radius <= 0)
+            return "射程外：setRadius 的半径须为正有限值。";
+        var e = walk.Entities.Find(x => x.Handle == op.Handle && !x.IsErased);
+        if (e is null) return $"射程外：h={op.Handle:X} 不是本图里的存活实体。";
+        if (walk.Records.Find(r => r.Handle == op.Handle) is null)
+            return $"射程外：h={op.Handle:X} 在对象流里没有对应记录（写侧无重编码面）。";
+        if (Math.Abs(e.ExtrusionZ - 1.0) > 1e-9)
+            return "射程外：该枚的拉伸方向 Z 非 1（OCS 非默认），几何重编码只按世界系口径写，会改朝向。";
+        if (Math.Abs(e.Radius - op.Radius) <= 1e-12)
+            return "射程外：新半径与原半径相同，几何不变，不落盘。";
+        switch (e.Kind)
+        {
+            case DwgEntityType.Circle:
+                WriteSideEdits.MarkGeometryEdited(op.Handle, new WriteSideEdits.GeometryEdit(
+                    SynthEntityKind.Circle, null, new SyntheticCircle
+                    {
+                        CenterX = e.Center.X, CenterY = e.Center.Y, CenterZ = e.Elevation,
+                        Radius = op.Radius, Thickness = e.Thickness,
+                    }, null));
+                expected[op.Handle] = new ShapeExpect(DwgEntityType.Circle,
+                    e.Center.X, e.Center.Y, op.Radius);
+                return null;
+            case DwgEntityType.Arc:
+                WriteSideEdits.MarkGeometryEdited(op.Handle, new WriteSideEdits.GeometryEdit(
+                    SynthEntityKind.Arc, null, null, new SyntheticArc
+                    {
+                        CenterX = e.Center.X, CenterY = e.Center.Y, CenterZ = e.Elevation,
+                        Radius = op.Radius, Thickness = e.Thickness,
+                        StartAngle = e.StartAngle, EndAngle = e.EndAngle,
+                    }));
+                expected[op.Handle] = new ShapeExpect(DwgEntityType.Arc,
+                    e.Center.X, e.Center.Y, op.Radius);
+                return null;
+            default:
+                return $"射程外：setRadius 只接 Circle/Arc（该枚是 {e.Kind}）。";
+        }
+    }
+
+    /// <summary>
+    /// 改既有 Line 的某一端：另一端与图层等字段原样；Z 未给则沿用该端原 Z。
+    /// 改后两端重合即退化成一个点，直接拒。
+    /// </summary>
+    private static string? RegisterSetEndpoint(DwgObjectReader.WalkResult walk, SetEndpointOp op,
+        Dictionary<ulong, ShapeExpect> expected)
+    {
+        if (!double.IsFinite(op.X) || !double.IsFinite(op.Y))
+            return "射程外：setEndpoint 的坐标须为有限值。";
+        if (op.Z is { } zc && !double.IsFinite(zc))
+            return "射程外：setEndpoint 的 Z 须为有限值。";
+        var e = walk.Entities.Find(x => x.Handle == op.Handle && !x.IsErased);
+        if (e is null) return $"射程外：h={op.Handle:X} 不是本图里的存活实体。";
+        if (walk.Records.Find(r => r.Handle == op.Handle) is null)
+            return $"射程外：h={op.Handle:X} 在对象流里没有对应记录（写侧无重编码面）。";
+        if (e.Kind != DwgEntityType.Line)
+            return $"射程外：setEndpoint 只接 Line（该枚是 {e.Kind}）。";
+        if (Math.Abs(e.ExtrusionZ - 1.0) > 1e-9)
+            return "射程外：该枚的拉伸方向 Z 非 1（OCS 非默认），几何重编码只按世界系口径写，会改朝向。";
+        var ln = new SyntheticLine
+        {
+            StartX = e.Start.X, StartY = e.Start.Y, StartZ = e.StartZ,
+            EndX = e.End.X, EndY = e.End.Y, EndZ = e.EndZ,
+        };
+        if (op.IsStart)
+        {
+            ln.StartX = op.X; ln.StartY = op.Y;
+            if (op.Z is { } zs) ln.StartZ = zs;
+        }
+        else
+        {
+            ln.EndX = op.X; ln.EndY = op.Y;
+            if (op.Z is { } ze) ln.EndZ = ze;
+        }
+        if (Math.Abs(ln.EndX - ln.StartX) <= 1e-12 && Math.Abs(ln.EndY - ln.StartY) <= 1e-12)
+            return "射程外：改后两端重合，退化成一个点，不落盘。";
+        WriteSideEdits.MarkGeometryEdited(op.Handle,
+            new WriteSideEdits.GeometryEdit(SynthEntityKind.Line, ln, null, null));
+        expected[op.Handle] = new ShapeExpect(DwgEntityType.Line,
+            ln.StartX, ln.StartY, ln.EndX, ln.EndY);
+        return null;
+    }
+
     private static string? Verify(DwgObjectReader.WalkResult rw, OpOutcome o,
         IReadOnlyDictionary<ulong, string> expected,
         IReadOnlyDictionary<ulong, string> expectedTag,
@@ -460,7 +560,7 @@ public static class DwgEditor
                 ? $"自证不合：产物回读里 h={o.Handle:X} 仍在场（删除未落盘）。"
                 : null;
         if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"
-            or "moveEntity"))
+            or "moveEntity" or "setRadius" or "setEndpoint"))
             return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);
@@ -500,6 +600,10 @@ public static class DwgEditor
                 if (Math.Abs(pa - sh.A) > 1e-6 || Math.Abs(pb - sh.B) > 1e-6
                     || Math.Abs(pc - sh.C) > 1e-6)
                     why.Add($"主参数不是给定值（给定 ({sh.A},{sh.B},{sh.C}) / 产物 ({pa},{pb},{pc})）");
+                // D 只在给定时启用：直线补验终点 Y（主参数只覆盖起点X/Y与终点X）。
+                if (sh.Kind == DwgEntityType.Line && !double.IsNaN(sh.D)
+                    && Math.Abs(e.End.Y - sh.D) > 1e-6)
+                    why.Add($"终点 Y 不是给定值（给定 {sh.D} / 产物 {e.End.Y}）");
             }
         }
         if (why.Count == 0) return null;
