@@ -636,7 +636,7 @@ def gate_g10():
         add("G10", "FAIL", "; ".join(fail))
     else:
         add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize/writeback-probe"
-                           "/dimlinear-check + acis/preview）"
+                           "/dimlinear-check 含对齐标注 + acis/preview）"
                            "全 rc=0（{0} 次调用，并行 {1} 路）".format(len(tasks), workers))
 
 

@@ -60,6 +60,7 @@ internal sealed partial class MainForm
             DrawKind.Rect => "RECTANG：指定第一个角点（Esc 取消）",
             DrawKind.Pline => "PLINE：指定起点（Enter / Esc / 右键结束）",
             DrawKind.DimLinear => "DIMLINEAR：指定第一条延伸线原点（Esc 取消）",
+            DrawKind.DimAligned => "DIMALIGNED：指定第一条延伸线原点（Esc 取消）",
             _ => "ARC：指定起点（三点弧：起点 → 弧上一点 → 终点）"
         };
     }
@@ -72,7 +73,7 @@ internal sealed partial class MainForm
         var entity = BuildDrawnEntity(kind, points);
         if (entity is null)
         {
-            _statusCursor.Text = kind == DrawKind.DimLinear
+            _statusCursor.Text = kind is DrawKind.DimLinear or DrawKind.DimAligned
                 ? $"{KindName(kind)}：两点重合或标注方向没有间距，未创建"
                 : $"{KindName(kind)}：取点无效（零长度、零半径或三点共线），已忽略";
             return;
@@ -107,6 +108,7 @@ internal sealed partial class MainForm
         DrawKind.Rect => "RECTANG",
         DrawKind.Pline => "PLINE",
         DrawKind.DimLinear => "DIMLINEAR",
+        DrawKind.DimAligned => "DIMALIGNED",
         _ => "ARC"
     };
 
@@ -168,10 +170,21 @@ internal sealed partial class MainForm
             }
 
             case DrawKind.DimLinear:
+            case DrawKind.DimAligned:
             {
                 if (points.Count < 3) return null;
-                if (!DimensionLinearBuilder.TryBuild(points[0], points[1], points[2],
-                        out var dim, out _, out _) || dim is null) return null;
+                DwgEntity? dim;
+                if (kind == DrawKind.DimLinear)
+                {
+                    if (!DimensionLinearBuilder.TryBuild(points[0], points[1], points[2],
+                            out dim, out _, out _)) return null;
+                }
+                else
+                {
+                    if (!DimensionLinearBuilder.TryBuildAligned(points[0], points[1], points[2],
+                            out dim, out _)) return null;
+                }
+                if (dim is null) return null;
                 dim.ColorIndex = e.ColorIndex;      // 跟随层色，与其它绘图命令一致
                 dim.LayerHandle = e.LayerHandle;
                 return dim;

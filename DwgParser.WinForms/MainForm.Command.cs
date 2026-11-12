@@ -297,6 +297,11 @@ internal sealed partial class MainForm
                 BeginDraw(DrawKind.DimLinear);
                 break;
 
+            case "DAL":
+            case "DIMALIGNED":
+                BeginDraw(DrawKind.DimAligned);
+                break;
+
             case "L":
             case "LINE":
                 BeginDraw(DrawKind.Line);

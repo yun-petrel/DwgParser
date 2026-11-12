@@ -77,5 +77,61 @@ public static class DimensionLinearBuilder
         return true;
     }
 
+    /// <summary>
+    /// 构建一枚 Aligned（对齐）标注。与 Linear 的差别只有一处：标注线方向不是坐标轴，
+    /// 而是两点连线本身，测量值就是两点的真实距离（斜向也如实量）。
+    ///
+    /// 装填口径与 <see cref="DimensionRenderer.PlanLinearAligned"/>(useRotation:false) 成对：
+    /// 那边在 Measurement/span = 1 时把 dir 取成单位连线方向，再投影两点求标注线长度；
+    /// 所以这里把 Measurement 写成 span，定义点取「标注线位置沿垂直方向投到中点过线」的那点，
+    /// 使定义点恒落在标注线上、投影长度恰好等于 span——存盘再读出来渲染结果不会跑偏。
+    /// </summary>
+    public static bool TryBuildAligned(Vec2 origin1, Vec2 origin2, Vec2 dimLinePoint,
+        out DwgEntity? entity, out string reason)
+    {
+        entity = null;
+        reason = "";
+
+        if (!IsFinite(origin1) || !IsFinite(origin2) || !IsFinite(dimLinePoint))
+        {
+            reason = "取点坐标不是有限值";
+            return false;
+        }
+
+        double dx = origin2.X - origin1.X;
+        double dy = origin2.Y - origin1.Y;
+        double span = Math.Sqrt(dx * dx + dy * dy);
+        if (span < Tol)
+        {
+            reason = "两点重合，没有可标注的距离";
+            return false;
+        }
+
+        // 标注线平行两点连线；它在垂直方向上的偏移由取点决定（拖多远就偏多远）
+        var dir = new Vec2(dx / span, dy / span);
+        var perp = new Vec2(-dir.Y, dir.X);
+        var mid = new Vec2((origin1.X + origin2.X) / 2, (origin1.Y + origin2.Y) / 2);
+        double offset = (dimLinePoint.X - mid.X) * perp.X + (dimLinePoint.Y - mid.Y) * perp.Y;
+        if (!double.IsFinite(offset))
+        {
+            reason = "标注线位置无法确定";
+            return false;
+        }
+
+        var definition = new Vec2(mid.X + perp.X * offset, mid.Y + perp.Y * offset);
+
+        var e = new DwgEntity
+        {
+            Kind = DwgEntityType.Dimension,
+            DimSubtype = "Aligned",
+            Measurement = span,
+        };
+        e.Points.Add(origin1);
+        e.Points.Add(origin2);
+        e.Points.Add(definition);
+        entity = e;
+        return true;
+    }
+
     private static bool IsFinite(Vec2 p) => double.IsFinite(p.X) && double.IsFinite(p.Y);
 }
