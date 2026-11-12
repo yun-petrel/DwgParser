@@ -6,7 +6,7 @@ using DwgParser.Core.Render;
 
 namespace DwgParser.WinForms;
 
-internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear, DimAligned, DimAngular }
+internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear, DimAligned, DimAngular, DimOrdinate }
 
 /// <summary>
 /// 三点弧的几何解算。绘图与拖动预览共用同一套解算，避免"预览画出来的弧"与"落点建出来的弧"不一致。
@@ -102,6 +102,8 @@ internal sealed partial class DwgCanvas
     {
         DrawKind.Line or DrawKind.Circle or DrawKind.Rect => 2,
         DrawKind.Arc or DrawKind.DimLinear or DrawKind.DimAligned => 3,
+        // 坐标标注三点：基准点 → 被标点 → 引线端点
+        DrawKind.DimOrdinate => 3,
         // 角度标注四点：顶点 → 第一条边端点 → 第二条边端点 → 标注弧位置
         DrawKind.DimAngular => 4,
         _ => 0 // PLINE 点数不设上限，靠 Enter / Esc / 右键收尾
@@ -295,6 +297,23 @@ internal sealed partial class DwgCanvas
                 if (DimensionRenderer.Plan(angDim) is not { } angShape) break;
                 foreach (var (a, b) in angShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
                 DrawLabel(g, cs.X + 10, cs.Y - 24, angShape.Text);
+                break;
+            }
+
+            case DrawKind.DimOrdinate:
+            {
+                if (_drawPoints.Count == 0) break;
+                if (_drawPoints.Count == 1)
+                {
+                    g.DrawLine(pen, ScreenOf(_drawPoints[0]), cs); // 基准点到被标点的方向感
+                    break;
+                }
+                // 基准点与被标点已定：光标决定引线方向（也就决定了量 X 还是量 Y）
+                if (!DimensionOrdinateBuilder.TryBuild(_drawPoints[0], _drawPoints[1], cur,
+                        out var ordDim, out _, out _) || ordDim is null) break;
+                if (DimensionRenderer.Plan(ordDim) is not { } ordShape) break;
+                foreach (var (a, b) in ordShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
+                DrawLabel(g, cs.X + 10, cs.Y - 24, ordShape.Text);
                 break;
             }
 

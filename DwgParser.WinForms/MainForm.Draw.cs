@@ -68,6 +68,7 @@ internal sealed partial class MainForm
             DrawKind.DimLinear => "DIMLINEAR：指定第一条延伸线原点（Esc 取消）",
             DrawKind.DimAligned => "DIMALIGNED：指定第一条延伸线原点（Esc 取消）",
             DrawKind.DimAngular => "DIMANGULAR：指定角的顶点（顶点 → 第一边端点 → 第二边端点 → 标注弧位置）",
+            DrawKind.DimOrdinate => "DIMORDINATE：指定基准点（基准点 → 被标点 → 引线端点）",
             _ => "ARC：指定起点（三点弧：起点 → 弧上一点 → 终点）"
         };
     }
@@ -86,6 +87,8 @@ internal sealed partial class MainForm
                     => $"{KindName(kind)}：两点重合或标注方向没有间距，未创建",
                 DrawKind.DimAngular
                     => $"{KindName(kind)}：两边共线或标注弧位置与顶点重合，未创建",
+                DrawKind.DimOrdinate
+                    => $"{KindName(kind)}：引线端点与被标点重合，或基准点与被标点该轴坐标相同，未创建",
                 _ => $"{KindName(kind)}：取点无效（零长度、零半径或三点共线），已忽略"
             };
             return;
@@ -122,6 +125,7 @@ internal sealed partial class MainForm
         DrawKind.DimLinear => "DIMLINEAR",
         DrawKind.DimAligned => "DIMALIGNED",
         DrawKind.DimAngular => "DIMANGULAR",
+        DrawKind.DimOrdinate => "DIMORDINATE",
         _ => "ARC"
     };
 
@@ -211,6 +215,16 @@ internal sealed partial class MainForm
                 angDim.ColorIndex = e.ColorIndex;
                 angDim.LayerHandle = e.LayerHandle;
                 return angDim;
+            }
+
+            case DrawKind.DimOrdinate:
+            {
+                if (points.Count < 3) return null;
+                if (!DimensionOrdinateBuilder.TryBuild(points[0], points[1], points[2],
+                        out var ordDim, out _, out _) || ordDim is null) return null;
+                ordDim.ColorIndex = e.ColorIndex;
+                ordDim.LayerHandle = e.LayerHandle;
+                return ordDim;
             }
 
             default:

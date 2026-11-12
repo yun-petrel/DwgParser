@@ -327,6 +327,11 @@ internal sealed partial class MainForm
                 BeginChainDim(baseline: false);
                 break;
 
+            case "DOR":
+            case "DIMORDINATE":
+                BeginDraw(DrawKind.DimOrdinate);
+                break;
+
             case "L":
             case "LINE":
                 BeginDraw(DrawKind.Line);

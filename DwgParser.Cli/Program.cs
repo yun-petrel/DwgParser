@@ -29,6 +29,7 @@ public static partial class Program
             Console.WriteLine("  --dimradial-check    标注自证（半径/直径）：构建器 -> 渲染器往返核对（只读，失败非零退出）");
             Console.WriteLine("  --dimangular-check   标注自证（角度）：构建器 -> 渲染器往返核对，含内角/外角选角（只读，失败非零退出）");
             Console.WriteLine("  --dimbaseline-check  标注自证（基线/连续）：整串原点归属/量值/堆叠与共用轴向（只读，失败非零退出）");
+            Console.WriteLine("  --dimordinate-check  标注自证（坐标）：引线定轴向/基准线沿测量轴/带符号量值（只读，失败非零退出）");
             Console.WriteLine("  --json <file.json>   导出实体/图层/块的结构化 JSON（隐含 --entities，供真值比对）");
             Console.WriteLine("  --svg <file.svg>     渲染为 SVG（隐含 --entities）");
             Console.WriteLine("  --acis <file.sab>    导出 R2013+ ACIS 三族外置于 AcDs 数据树的几何负载（隐含 --entities）");
@@ -58,6 +59,7 @@ public static partial class Program
         if (args.Contains("--dimradial-check")) return DimensionRadialCheck.Run();
         if (args.Contains("--dimangular-check")) return DimensionAngularCheck.Run();
         if (args.Contains("--dimbaseline-check")) return DimensionBaselineCheck.Run();
+        if (args.Contains("--dimordinate-check")) return DimensionOrdinateCheck.Run();
 
         string? opsPath = GetOption(args, "--ops");
         if (opsPath != null)
