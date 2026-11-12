@@ -332,6 +332,11 @@ internal sealed partial class MainForm
                 BeginDraw(DrawKind.DimOrdinate);
                 break;
 
+            case "DANL":
+            case "DIMANGULAR2":
+                BeginDraw(DrawKind.DimAngular2);
+                break;
+
             case "L":
             case "LINE":
                 BeginDraw(DrawKind.Line);

@@ -31,6 +31,8 @@ internal static class DimensionAngularCheck
         CheckRightAngle();
         CheckReflexOuter();
         CheckCrossZeroOuter();
+        CheckTwoLine();
+        CheckTwoLineRejects();
         CheckRejects();
 
         Console.WriteLine();
@@ -128,6 +130,63 @@ internal static class DimensionAngularCheck
             new Vec2(0, 10), new Vec2(5, 5), out var e4, out string r4);
         Ok(!b4 && e4 is null, "拒绝：坐标非有限值", !b4 && e4 is null);
         Ok(r4.Length > 0, "拒绝：非有限坐标给出原因", r4.Length > 0, "实际「" + r4 + "」");
+    }
+
+    /// <summary>
+    /// 两线式（Ang2ln）：四条端点定两条线，交点与「离交点较远的那端」共同决定角边。
+    /// 这里守两件事：端点原样装填（渲染器按同一顺序求交），以及量值与渲染文字一致。
+    /// </summary>
+    private static void CheckTwoLine()
+    {
+        // 两条线在原点相交、互不共线；各自远端为 (-10,0) 与 (0,-10)，标注弧落在第三象限 → 90°
+        var a = new Vec2(-10, 0);
+        var b = new Vec2(4, 0);
+        var c = new Vec2(0, -10);
+        var d = new Vec2(0, 3);
+        if (!DimensionAngular2LineBuilder.TryBuild(a, b, c, d, out var e, out string reason) || e is null)
+        {
+            Ok(false, "两线直角：构建成功", true, "原因「" + reason + "」");
+            return;
+        }
+
+        _total++;
+        Ok(e.DimSubtype == "Ang2ln", "两线直角：子类型为 Ang2ln", e.DimSubtype == "Ang2ln",
+            "实际「" + e.DimSubtype + "」");
+        Ok(e.Points.Count == 4, "两线直角：装填四点", e.Points.Count == 4, "实际 " + e.Points.Count + " 点");
+        Ok(e.Points[0] == a && e.Points[1] == b && e.Points[2] == c && e.Points[3] == d,
+            "两线直角：四端点原样装填", true);
+        Near(e.Measurement, 90 * Deg, "两线直角：测量值 = π/2");
+
+        var shape = DimensionRenderer.Plan(e);
+        if (!Ok(shape is not null, "两线直角：渲染器反解成功", true)) return;
+        Ok(shape!.Text == "90°", "两线直角：文字为「90°」", shape.Text == "90°", "实际「" + shape.Text + "」");
+        Ok(shape.Arrows.Count == 2, "两线直角：两枚箭头", true, "实际 " + shape.Arrows.Count + " 枚");
+        Ok(shape.Lines.Count == 50, "两线直角：48 段弧 + 2 条边线", shape.Lines.Count == 50,
+            "实际 " + shape.Lines.Count + " 条");
+    }
+
+    /// <summary>两线式退化：平行/共线、某线两点重合、坐标非有限，都必须拒绝且不留半成品。</summary>
+    private static void CheckTwoLineRejects()
+    {
+        bool b1 = DimensionAngular2LineBuilder.TryBuild(new Vec2(0, 0), new Vec2(10, 0),
+            new Vec2(0, 5), new Vec2(10, 5), out var e1, out string r1);
+        Ok(!b1 && e1 is null, "两线拒绝：平行无交点", !b1 && e1 is null);
+        Ok(r1.Length > 0, "两线拒绝：平行给出中文原因", r1.Length > 0, "实际「" + r1 + "」");
+
+        bool b2 = DimensionAngular2LineBuilder.TryBuild(new Vec2(0, 0), new Vec2(10, 0),
+            new Vec2(20, 0), new Vec2(30, 0), out var e2, out string r2);
+        Ok(!b2 && e2 is null, "两线拒绝：共线", !b2 && e2 is null);
+        Ok(r2.Length > 0, "两线拒绝：共线给出原因", r2.Length > 0, "实际「" + r2 + "」");
+
+        bool b3 = DimensionAngular2LineBuilder.TryBuild(new Vec2(5, 5), new Vec2(5, 5),
+            new Vec2(0, 0), new Vec2(0, 10), out var e3, out string r3);
+        Ok(!b3 && e3 is null, "两线拒绝：第一条线两点重合", !b3 && e3 is null);
+        Ok(r3.Length > 0, "两线拒绝：零长度线给出原因", r3.Length > 0, "实际「" + r3 + "」");
+
+        bool b4 = DimensionAngular2LineBuilder.TryBuild(new Vec2(0, 0), new Vec2(double.PositiveInfinity, 0),
+            new Vec2(0, -5), new Vec2(0, 5), out var e4, out string r4);
+        Ok(!b4 && e4 is null, "两线拒绝：坐标非有限值", !b4 && e4 is null);
+        Ok(r4.Length > 0, "两线拒绝：非有限坐标给出原因", r4.Length > 0, "实际「" + r4 + "」");
     }
 
     private static DwgEntity? Build(Vec2 vertex, Vec2 p1, Vec2 p2, Vec2 arc, string label)

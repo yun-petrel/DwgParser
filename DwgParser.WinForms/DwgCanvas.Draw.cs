@@ -6,7 +6,7 @@ using DwgParser.Core.Render;
 
 namespace DwgParser.WinForms;
 
-internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear, DimAligned, DimAngular, DimOrdinate }
+internal enum DrawKind { Line, Circle, Arc, Rect, Pline, DimLinear, DimAligned, DimAngular, DimOrdinate, DimAngular2 }
 
 /// <summary>
 /// 三点弧的几何解算。绘图与拖动预览共用同一套解算，避免"预览画出来的弧"与"落点建出来的弧"不一致。
@@ -106,6 +106,8 @@ internal sealed partial class DwgCanvas
         DrawKind.DimOrdinate => 3,
         // 角度标注四点：顶点 → 第一条边端点 → 第二条边端点 → 标注弧位置
         DrawKind.DimAngular => 4,
+        // 两线式角度四点：第一条线的两端点 → 第二条线的两端点
+        DrawKind.DimAngular2 => 4,
         _ => 0 // PLINE 点数不设上限，靠 Enter / Esc / 右键收尾
     };
 
@@ -314,6 +316,26 @@ internal sealed partial class DwgCanvas
                 if (DimensionRenderer.Plan(ordDim) is not { } ordShape) break;
                 foreach (var (a, b) in ordShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
                 DrawLabel(g, cs.X + 10, cs.Y - 24, ordShape.Text);
+                break;
+            }
+
+            case DrawKind.DimAngular2:
+            {
+                if (_drawPoints.Count == 0) break;
+                // 第一条线先成段，第二条线随取点跟上：让用户看清四条边分别落在哪
+                for (int i = 1; i < _drawPoints.Count; i++)
+                    g.DrawLine(pen, ScreenOf(_drawPoints[i - 1]), ScreenOf(_drawPoints[i]));
+                if (_drawPoints.Count < 4)
+                {
+                    g.DrawLine(pen, ScreenOf(_drawPoints[^1]), cs);
+                    break;
+                }
+                // 四点齐了：按真实构建 + 真实渲染预览（平行/共线会在此显式失败，不再画误导性的弧）
+                if (!DimensionAngular2LineBuilder.TryBuild(_drawPoints[0], _drawPoints[1],
+                        _drawPoints[2], _drawPoints[3], out var lnDim, out _) || lnDim is null) break;
+                if (DimensionRenderer.Plan(lnDim) is not { } lnShape) break;
+                foreach (var (a, b) in lnShape.Lines) g.DrawLine(pen, ScreenOf(a), ScreenOf(b));
+                DrawLabel(g, cs.X + 10, cs.Y - 24, lnShape.Text);
                 break;
             }
 

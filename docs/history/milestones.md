@@ -571,3 +571,32 @@ G10 51 次调用含新自证、G11 9 项哈希=基线、G2/G3 基线不变）。
 
 验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
 G10 52 次调用含新自证、G11 9 项哈希=基线、G2/G3 基线不变）。`--dimordinate-check` 全部通过。
+
+### 两线式角度标注 DIMANGULAR2（2026-11-12）
+
+需求：`DimensionRenderer.PlanAng2ln` 早已能反解「两条直线夹角」这种标注（子类型 `Ang2ln`），
+但同样只有渲染器、没有构建器，前端也无入口。补上 `DANL / DIMANGULAR2`，至此渲染器支持的
+七种标注子类型（Linear / Aligned / Radial / Diametric / Ang3pt / Ang2ln / Ordinate）全部有构建器。
+
+实现：
+- 新增 `DwgParser.Core/Render/DimensionAngular2LineBuilder.cs`：
+  `TryBuild(第一条线两端点, 第二条线两端点, out 实体, out 原因)`，装填口径与 `PlanAng2ln` 成对——
+  `Points[0..3]` 原样存四个端点（那边按同一顺序求交、各取「离交点较远的那端」当角边）。
+- 量值不另算：直接调 `DimensionRenderer.AngularSpan(交点, x1, x2, 中点)` 取跨度，
+  `IsSpanValid` 校验。选角规则单点复用，避免构建器与渲染器各算一套、跨象限时漂移。
+- 前端沿用四点取点通道：`DrawKind.DimAngular2`、`DrawPointsNeeded=4`，四点齐了走真实构建 +
+  真实渲染预览；取点过程中把已取点连成折线，让用户看清四条边分别落在哪。`MainForm.Draw.cs`
+  补提示、失败文案、`KindName` 与建实体分支；`MainForm.Command.cs` 加 `DANL / DIMANGULAR2`。
+- CLI 自证并入 `--dimangular-check`（与 DIMALIGNED 并入 `--dimlinear-check` 同例，G10 调用数不变）：
+  两线直角（四端点原样装填、量值 π/2、文字 90°、48 段弧 + 2 条边线）、
+  退化四拒（平行无交点 / 共线 / 某线两点重合 / 坐标非有限）。
+
+取舍：
+- 用四点取点而不是「点选两条实体线」：与 Ang3pt 同一条通道，零新增交互状态；
+  代价是用户得自己保证两线确实相交，失败时给出明确中文原因而不是建半成品。
+- 不新开自证入口：两线式与三点式同属角度口径（同一 `AngularSpan` 决议源），
+  失败类别重叠，合并在同一入口更省一次 CLI 调用。
+- 平行/共线一律拒绝而不是「按 0° 建一枚」：0° 角没有几何意义，画出来只会误导。
+
+验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
+G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。`--dimangular-check` 全部通过。
