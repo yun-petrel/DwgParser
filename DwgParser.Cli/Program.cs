@@ -50,6 +50,8 @@ public static partial class Program
             Console.WriteLine("                             scaleEntity(绕基点等比缩放)");
             Console.WriteLine("                             mirrorEntity(关于过基点某方位角的直线镜像)");
             Console.WriteLine("                             copyEntity(按位移复制一枚实体，源不动)");
+            Console.WriteLine("                             arrayRectEntity(矩形阵列复制 rows×cols/行列间距)");
+            Console.WriteLine("                             arrayPolarEntity(环形阵列复制 绕基点/项目数/填充角)");
             Console.WriteLine("                       中文值只走文件、不走 argv；可叠 --convert 一步改+转");
             Console.WriteLine("  退出码：0 全绿已落盘 / 1 有枚未落地或自证不合（产物不留）/ 2 用法不合");
             Console.WriteLine();

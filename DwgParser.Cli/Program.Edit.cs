@@ -304,8 +304,26 @@ public static partial class Program
                         }
                         ops.Add(new CopyEntityOp(handle, Num(j, "dx"), Num(j, "dy")));
                         break;
+                    case "arrayRectEntity":
+                        if (hs is null)
+                        {
+                            err = $"#{i} arrayRectEntity 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new ArrayRectEntityOp(handle, (int)Num(j, "rows"),
+                            (int)Num(j, "cols"), Num(j, "dx"), Num(j, "dy")));
+                        break;
+                    case "arrayPolarEntity":
+                        if (hs is null)
+                        {
+                            err = $"#{i} arrayPolarEntity 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new ArrayPolarEntityOp(handle, Num(j, "bx"), Num(j, "by"),
+                            (int)Num(j, "count"), Num(j, "angle")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity/copyEntity）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity/copyEntity/arrayRectEntity/arrayPolarEntity）。";
                         return false;
                 }
                 i++;

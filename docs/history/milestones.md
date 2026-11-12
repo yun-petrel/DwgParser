@@ -1052,3 +1052,51 @@ G7 643/643、G12 647/647、G10 52 次、G11 9 项哈希=基线、G2/G3/G4 不变
 新枚端点 = 源 + 位移，且断言源枚端点一位未动；G5 新分片 `DwgEditor.Copy.cs` 124 行、
 主档 671 行、builder 全档 246 行；G7 643/643、G12 647/647、G10 52 次、G11 9 项哈希=基线、
 G2/G3/G4 不变、G8 坏挂 0 项）。
+
+## 2026-11-12 写回阵列：arrayRectEntity / arrayPolarEntity
+
+**需求**：`--ops` 已有 copyEntity（按位移复制一枚），但前端 ARRAY/ARRAYPOLAR 的「一次铺一片」
+无写回通路；阵列是复制的高频形式，缺它前端接写回时阵列类命令只能降级。
+
+**实现**：
+- 新增算子 `ArrayRectEntityOp(Handle, Rows, Cols, Dx, Dy)` 与
+  `ArrayPolarEntityOp(Handle, Bx, By, Count, FillAngleDeg)`；CLI 解析 `arrayRectEntity`
+  （rows/cols/dx/dy）与 `arrayPolarEntity`（bx/by/count/angle），未知算子清单与帮助同步。
+- `DwgEditor.Copy.cs` 增：`ArrayGuard`（四族/OCS/AC1015 异档/同单先变换或改参 → 拒）、
+  `AppendTransformedCopy`（源几何过仿射后追加新帧、层色照抄）、`RegisterArrayRect`
+  （源占 (0,0)，其余格按平移复制）、`RegisterArrayPolar`（第 i 项 = 绕基点旋转 step*i）。
+  几何映射仍只有 `Affine` 一个决议源：位置量 `Map`、长度量 ×`LengthFactor`、角度量保向
+  `+θ` / 反手性 `β−φ` 且弧起止互换、凸度反手性取反。
+- 步距与前端口径成对：填充角 ≥359.9999° → `360/Count`（转满一圈、首尾不重叠），
+  否则 `FillAngle/(Count-1)`（首末两项落在起止边上）。
+
+**取舍**：
+- 走「合成帧追加」（与 copyEntity 同路），不引 `Clone` + 整枚重编码：后者要搬 EED、
+  句柄引用与样式槽，风险面远大于收益。
+- 副本**继承源层与颜色**（按记录照抄），与「新增实体借图内既有层」是两条语义。
+- 副本上限 4000（`rows*cols-1` 或 `count-1`），与前端 `MaxArrayCopies` 同口径：
+  口径对得上，前端接写回时不用再换算。
+- 1×1 / 行列间距全零 / 步距 0 / count<2 一律拒：这些都是「产出与源重合的副本」，
+  在拾取、渲染与面积统计上会变双份计数。
+- 前端「只挪位置」分支（不勾旋转副本）要算包围盒中心，写回侧无 Core 版包围盒，
+  引渲染层又会破 G6 单向依赖，故**只实装「旋转副本」**，边界在算子注释与文档里写死。
+- 源句柄同单内先有变换或改参一律拒：阵列基准取「变换前」还是「变换后」无客观答案。
+
+**实证**（`out/gates/arr-*`）：
+- 正例两算子同单：`arrayRectEntity b54 2×2 dx=10 dy=5` + `arrayPolarEntity 104cb
+  绕原点 4 项 360°`；CLI `✓ 已落盘 out\gates\arr.dwg（103,616 字节，实体 347→353）`，
+  outcomes 双 Applied。
+- `tmp_array_verify.py`（平移/旋转矩阵独立实现，不复用 C# 的 Affine）自证：矩形三格
+  `1ae0e [11.5,2.598]→[10,0]`、`1ae0f [1.5,7.598]→[0,5]`、`1ae10 [11.5,7.598]→[10,5]`；
+  环形三枚 `1ae11/1ae12/1ae13` 顶点与 90°/180°/270° 旋转对位，
+  `bulges=[1,1] cw=0.5 closed=True` 照抄；源 b54/104cb 逐项不动；
+  `实体数 源=347 产物=353 新增=6（矩形 3 + 环形 3）` → `结论 PASS`。
+- 负例 9 条全拒（`arr-neg.log`）：1×1、间距全零、100×100→9999>4000、Text 射程外、
+  不存在的句柄、`count=1`、填充角 0 → 步距 0、同单先 `moveEntity` 再 `arrayPolarEntity`
+  （理由「次序未实证」）；`✗ 未落盘`，整单 rc=1。
+- 门禁：`g9-array.log` G9 2/2 PASS（14.9s）；`all-array.log` **12/12 PASS** 40.3s
+  （G7 643/643、G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
+
+**验证**：G9 新增腿 2k（一单双阵列 → 断言双 Applied、新增恰 6 枚、源两枚几何不变、
+矩形三格逐格对位、环形三枚按角对位且凸度/常数宽/闭合照抄）；全仓 `*.cs` ≤ 800 行；
+`tools/build.ps1` 0 警告 0 错误。

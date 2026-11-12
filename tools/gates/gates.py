@@ -1093,6 +1093,107 @@ def gate_g9():
                                         fail.append("复制动了源实体（{0}）".format(
                                             (src0 or {}).get("start")))
 
+                            # 腿 2k: 阵列（矩形 2×2 铺满 / 环形 4 项绕原点 360°；源不动、副本逐枚对位）
+                            # 副本句柄由写侧新分配，回读只能按几何匹配；凸度/常数宽/闭合须随角照抄。
+                            ops12 = os.path.join(GATE_DIR, "g9ops12.json")
+                            _wjson(ops12, {"ops": [
+                                {"op": "arrayRectEntity", "handle": li_r.get("handle"),
+                                 "rows": 2, "cols": 2, "dx": 10.0, "dy": 5.0},
+                                {"op": "arrayPolarEntity", "handle": pl_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "count": 4, "angle": 360.0},
+                            ]})
+                            out12 = os.path.join(GATE_DIR, "g9out-array.dwg")
+                            rep12 = os.path.join(GATE_DIR, "g9rep-array.json")
+                            rcK, _ = run([CLI, src2, "--ops", ops12, "--output", out12,
+                                          "--report", rep12], timeout=600)
+                            if rcK != 0:
+                                fail.append("阵列单 rc={0}".format(rcK))
+                            else:
+                                re12 = os.path.join(GATE_DIR, "g9re-array.json")
+                                rcL, _ = run([CLI, out12, "--json", re12], timeout=600)
+                                d12 = load_json(re12) if rcL == 0 else None
+                                if d12 is None:
+                                    fail.append("阵列回读 rc={0}".format(rcL))
+                                else:
+                                    oc12 = (load_json(rep12) or {}).get("outcomes") or []
+                                    if (len(oc12) != 2
+                                            or any(o.get("status") != "Applied"
+                                                   for o in oc12)):
+                                        fail.append("阵列单未双双 Applied（{0}）".format(
+                                            [o.get("status") for o in oc12]))
+                                    ents12 = d12.get("entities") or []
+                                    by12 = {e.get("handle"): e for e in ents12}
+                                    l12 = by12.get(li_r.get("handle"))
+                                    p12 = by12.get(pl_r.get("handle"))
+                                    if (not l12
+                                            or not near(l12["start"][0], li_r["start"][0])
+                                            or not near(l12["start"][1], li_r["start"][1])
+                                            or not near(l12["end"][0], li_r["end"][0])):
+                                        fail.append("阵列动了源直线（{0}）".format(
+                                            (l12 or {}).get("start")))
+                                    if (not p12
+                                            or not near(p12["points"][0][0],
+                                                        pl_r["points"][0][0])
+                                            or not near(p12["points"][0][1],
+                                                        pl_r["points"][0][1])):
+                                        fail.append("阵列动了源多段线（{0}）".format(
+                                            (p12 or {}).get("points")))
+                                    src_h = {e.get("handle") for e in src_ents}
+                                    new12 = [e for e in ents12
+                                             if e.get("handle") not in src_h]
+                                    if len(new12) != 6:
+                                        fail.append("阵列新增 {0} 枚（应为 6）".format(
+                                            len(new12)))
+                                    rect_want = [
+                                        ((li_r["start"][0] + 10.0, li_r["start"][1] + 5.0),
+                                         (li_r["end"][0] + 10.0, li_r["end"][1] + 5.0)),
+                                        ((li_r["start"][0] + 10.0, li_r["start"][1]),
+                                         (li_r["end"][0] + 10.0, li_r["end"][1])),
+                                        ((li_r["start"][0], li_r["start"][1] + 5.0),
+                                         (li_r["end"][0], li_r["end"][1] + 5.0)),
+                                    ]
+                                    pool12 = list(new12)
+                                    for ws, we in rect_want:
+                                        hit = next((e for e in pool12
+                                                    if e.get("kind") == "Line"
+                                                    and near(e["start"][0], ws[0])
+                                                    and near(e["start"][1], ws[1])
+                                                    and near(e["end"][0], we[0])
+                                                    and near(e["end"][1], we[1])), None)
+                                        if hit is None:
+                                            fail.append("矩形副本缺位（{0}）".format(ws))
+                                        else:
+                                            pool12.remove(hit)
+                                    ppts = pl_r["points"]
+                                    cwp = pl_r.get("constantWidth") or 0.0
+                                    for deg in (90.0, 180.0, 270.0):
+                                        rad = math.radians(deg)
+                                        cc, ss = math.cos(rad), math.sin(rad)
+                                        want = [(x * cc - y * ss, x * ss + y * cc)
+                                                for (x, y) in ppts]
+                                        hit = next((e for e in pool12
+                                                    if e.get("kind") == "LwPolyline"
+                                                    and len(e.get("points") or [])
+                                                    == len(want)
+                                                    and all(near(a[0], b[0])
+                                                            and near(a[1], b[1])
+                                                            for a, b in zip(
+                                                                e.get("points") or [], want))
+                                                    and [round(v, 12) for v in
+                                                         (e.get("bulges") or [])]
+                                                    == [round(v, 12) for v in
+                                                        (pl_r.get("bulges") or [])]
+                                                    and near(e.get("constantWidth") or 0.0, cwp)
+                                                    and bool(e.get("closed"))
+                                                    == bool(pl_r.get("closed"))), None)
+                                        if hit is None:
+                                            fail.append("环形副本缺位（{0}°）".format(deg))
+                                        else:
+                                            pool12.remove(hit)
+                                    if pool12:
+                                        fail.append("阵列有 {0} 枚副本未对上位置".format(
+                                            len(pool12)))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
@@ -1105,6 +1206,8 @@ def gate_g9():
                           "弧起止角互换、凸度取反）"
                           "/同句柄链式变换（累积仿射：先挪再转只写一次几何段）"
                           "/copyEntity 按位移复制（源逐位不动、新枚继承几何与层色）"
+                          "/arrayRectEntity 矩形阵列（rows×cols-1 枚副本逐格对位）"
+                          "/arrayPolarEntity 环形阵列（副本绕基点旋转，凸度与常数宽随角照抄）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 

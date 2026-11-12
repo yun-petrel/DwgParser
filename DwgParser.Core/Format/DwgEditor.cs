@@ -149,6 +149,18 @@ public static partial class DwgEditor
                         Add(outcomes, i, "copyEntity", newCopyHandle != 0 ? newCopyHandle : cp.Handle,
                             st, why);
                         break;
+                    case ArrayRectEntityOp ar:
+                        why = RegisterArrayRect(file, tgt, walk, ar, expectedShape, expectedPoly,
+                            xform, paramEdited, out _);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "arrayRectEntity", ar.Handle, st, why);
+                        break;
+                    case ArrayPolarEntityOp ap:
+                        why = RegisterArrayPolar(file, tgt, walk, ap, expectedShape, expectedPoly,
+                            xform, paramEdited, out _);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "arrayPolarEntity", ap.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -255,6 +267,8 @@ public static partial class DwgEditor
         ScaleEntityOp _ => "scaleEntity",
         MirrorEntityOp _ => "mirrorEntity",
         CopyEntityOp _ => "copyEntity",
+        ArrayRectEntityOp _ => "arrayRectEntity",
+        ArrayPolarEntityOp _ => "arrayPolarEntity",
         _ => op.GetType().Name,
     };
 

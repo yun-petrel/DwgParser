@@ -89,6 +89,24 @@ public sealed record MirrorEntityOp(ulong Handle, double BaseX, double BaseY,
 /// </summary>
 public sealed record CopyEntityOp(ulong Handle, double Dx, double Dy) : EditOp(Handle);
 
+/// <summary>
+/// 矩形阵列复制：源占第 0 行第 0 列，按 Rows×Cols 铺满，第 (r,c) 格的副本 = 源平移 (c*Dx, r*Dy)。
+/// 副本数 Rows*Cols-1，上限 4000（与前端 ARRAY 的 MaxArrayCopies 同口径）。
+/// 源实体不动，副本继承几何与层色（同 <see cref="CopyEntityOp"/> 口径）。
+/// </summary>
+public sealed record ArrayRectEntityOp(ulong Handle, int Rows, int Cols, double Dx, double Dy)
+    : EditOp(Handle);
+
+/// <summary>
+/// 环形阵列复制：绕基点 (Bx, By) 分布 Count 项（源为第 0 项），第 i 项 = 源绕基点旋转 step*i。
+/// step 与前端 ARRAYPOLAR 同口径：填充角 ≥ 359.9999° 时 360/Count（转满一圈、首尾不重叠），
+/// 否则 填充角/(Count-1)（首末两项落在起止边上）。
+/// 副本**随角旋转**（对应前端「旋转副本」勾选态）；前端「只挪位置」分支要算包围盒中心，
+/// 写回侧不引渲染层依赖（G6 单向），故本轮不实装、也不假装支持。
+/// </summary>
+public sealed record ArrayPolarEntityOp(ulong Handle, double Bx, double By, int Count,
+    double FillAngleDeg) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);
