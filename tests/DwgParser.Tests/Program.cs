@@ -684,6 +684,130 @@ Ok(!DwgParser.WinForms.EntityScale.CanScale(scHatch)
 var scDim = new DwgEntity { Handle = 121, Kind = DwgEntityType.Dimension };
 Ok(!DwgParser.WinForms.EntityScale.CanScale(scDim), "缩放：标注不参与");
 
+Console.WriteLine("== 夹点几何（EntityGrip 逐族语义） ==");
+// 夹点索引是「收集顺序」，Collect 与 TryDrag 必须一一对应。语义不确定的族一律不给夹点：
+// 样条的控制点与拟合点是两套坐标（只改一套曲线会错位）；填充/标注没有可拖的点。
+// 顶点过多的多段线不画夹点（上限 128：超过则一枚都不给，但 Supports 仍为 true——仍可编辑）。
+// 圆/弧/椭圆只给圆心：象限/半径夹点改的是半径或长轴，语义与「拖一个点」不同，宁可不给。
+var gpLine = new DwgEntity { Handle = 130, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+Ok(DwgParser.WinForms.EntityGrip.Supports(gpLine), "夹点：直线提供夹点");
+Ok(!DwgParser.WinForms.EntityGrip.Supports(new DwgEntity { Handle = 131, Kind = DwgEntityType.Spline }),
+   "夹点：样条不提供（控制点与拟合点两套坐标，只改一套会错位）");
+Ok(!DwgParser.WinForms.EntityGrip.Supports(new DwgEntity { Handle = 132, Kind = DwgEntityType.Hatch }),
+   "夹点：填充不提供（无可拖的点）");
+Ok(!DwgParser.WinForms.EntityGrip.Supports(new DwgEntity { Handle = 133, Kind = DwgEntityType.Dimension }),
+   "夹点：标注不提供（显示内容由匿名块渲染）");
+
+var gpLineGrips = DwgParser.WinForms.EntityGrip.Collect(gpLine);
+Ok(gpLineGrips.Count == 2, "夹点：直线两枚（起点/终点）");
+Ok(gpLineGrips[0].Index == 0 && gpLineGrips[0].Point == gpLine.Start
+   && gpLineGrips[1].Index == 1 && gpLineGrips[1].Point == gpLine.End,
+   "夹点：直线夹点位置=端点，索引 0/1 即收集顺序");
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpLine, 0, new Vec2(-3, 4))
+   && gpLine.Start == new Vec2(-3, 4) && gpLine.End == new Vec2(10, 0),
+   "夹点：拖起点只改起点，终点不动");
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpLine, 1, new Vec2(7, -2))
+   && gpLine.End == new Vec2(7, -2) && gpLine.Start == new Vec2(-3, 4),
+   "夹点：拖终点只改终点");
+Ok(!DwgParser.WinForms.EntityGrip.TryDrag(gpLine, 2, new Vec2(99, 99)) && gpLine.End == new Vec2(7, -2),
+   "夹点：直线没有第 3 枚，索引越界拒绝且不动");
+
+var gpPoly = new DwgEntity { Handle = 134, Kind = DwgEntityType.LwPolyline };
+gpPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(4, 0), new Vec2(4, 3) });
+var gpPolyGrips = DwgParser.WinForms.EntityGrip.Collect(gpPoly);
+Ok(gpPolyGrips.Count == 3 && gpPolyGrips[2].Index == 2 && gpPolyGrips[2].Point == new Vec2(4, 3),
+   "夹点：多段线逐顶点各一枚，索引=顶点序号");
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpPoly, 1, new Vec2(6, -1))
+   && gpPoly.Points[1] == new Vec2(6, -1) && gpPoly.Points[0] == new Vec2(0, 0)
+   && gpPoly.Points[2] == new Vec2(4, 3),
+   "夹点：拖第 2 枚只改该顶点，邻点不动");
+Ok(!DwgParser.WinForms.EntityGrip.TryDrag(gpPoly, 3, new Vec2(1, 1))
+   && !DwgParser.WinForms.EntityGrip.TryDrag(gpPoly, -1, new Vec2(1, 1)),
+   "夹点：多段线索引越界（3 与 -1）均拒绝");
+
+var gpBig = new DwgEntity { Handle = 135, Kind = DwgEntityType.LwPolyline };
+for (int i = 0; i < 129; i++) gpBig.Points.Add(new Vec2(i, 0));
+Ok(DwgParser.WinForms.EntityGrip.Supports(gpBig), "夹点：129 顶点多段线仍被支持（还能用其它命令编辑）");
+Ok(DwgParser.WinForms.EntityGrip.Collect(gpBig).Count == 0,
+   "夹点：129 顶点超过上限，一枚都不给（不画半屏方块，也拖不准）");
+var gpAtMax = new DwgEntity { Handle = 136, Kind = DwgEntityType.LwPolyline };
+for (int i = 0; i < 128; i++) gpAtMax.Points.Add(new Vec2(i, 0));
+Ok(DwgParser.WinForms.EntityGrip.Collect(gpAtMax).Count == 128, "夹点：128 顶点恰在上限内，全给 128 枚");
+
+var gpText = new DwgEntity { Handle = 137, Kind = DwgEntityType.Text, Start = new Vec2(2, 2),
+    HorizMode = 2, AlignmentPoint = new Vec2(5, 5) };
+var gpTextGrips = DwgParser.WinForms.EntityGrip.Collect(gpText);
+Ok(gpTextGrips.Count == 1 && gpTextGrips[0].Point == new Vec2(2, 2), "夹点：文字只有一枚（插入点）");
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpText, 0, new Vec2(4, 6))
+   && gpText.Start == new Vec2(4, 6) && gpText.AlignmentPoint == new Vec2(7, 9),
+   "夹点：justified 文字的对齐点同步平移同一 delta（(5,5)+(2,4)=(7,9)）");
+var gpText2 = new DwgEntity { Handle = 138, Kind = DwgEntityType.Text, Start = new Vec2(2, 2),
+    AlignmentPoint = new Vec2(5, 5) };
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpText2, 0, new Vec2(4, 6))
+   && gpText2.Start == new Vec2(4, 6) && gpText2.AlignmentPoint == new Vec2(5, 5),
+   "夹点：未用对齐（HorizMode=0）时对齐点不动");
+Ok(!DwgParser.WinForms.EntityGrip.TryDrag(gpText, 1, new Vec2(0, 0)), "夹点：文字没有第 2 枚夹点");
+
+var gpCircle = new DwgEntity { Handle = 139, Kind = DwgEntityType.Circle, Center = new Vec2(3, 3), Radius = 5 };
+var gpCircGrips = DwgParser.WinForms.EntityGrip.Collect(gpCircle);
+Ok(gpCircGrips.Count == 1 && gpCircGrips[0].Point == new Vec2(3, 3),
+   "夹点：圆只有圆心一枚（不做象限/半径夹点的半吊子）");
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpCircle, 0, new Vec2(8, 1))
+   && gpCircle.Center == new Vec2(8, 1) && gpCircle.Radius == 5,
+   "夹点：拖圆心只改圆心，半径不动");
+
+var gpArc = new DwgEntity { Handle = 140, Kind = DwgEntityType.Arc, Center = new Vec2(1, 1), Radius = 4,
+    StartAngle = 0.5, EndAngle = 1.5 };
+Ok(DwgParser.WinForms.EntityGrip.Supports(gpArc)
+   && DwgParser.WinForms.EntityGrip.TryDrag(gpArc, 0, new Vec2(-2, 3))
+   && gpArc.Center == new Vec2(-2, 3) && gpArc.Radius == 4
+   && gpArc.StartAngle == 0.5 && gpArc.EndAngle == 1.5,
+   "夹点：拖弧心只改圆心，半径与起止角不动");
+
+var gpEll = new DwgEntity { Handle = 141, Kind = DwgEntityType.Ellipse, Center = new Vec2(2, 2), Start = new Vec2(3, 0) };
+Ok(DwgParser.WinForms.EntityGrip.Collect(gpEll).Count == 1
+   && DwgParser.WinForms.EntityGrip.TryDrag(gpEll, 0, new Vec2(0, 0))
+   && gpEll.Center == new Vec2(0, 0) && gpEll.Start == new Vec2(3, 0),
+   "夹点：椭圆只改圆心，长轴向量不动");
+
+var gpSolid = new DwgEntity { Handle = 142, Kind = DwgEntityType.Solid };
+gpSolid.Corners.AddRange(new[] { new Vec2(0, 0), new Vec2(4, 0), new Vec2(4, 4) });
+Ok(DwgParser.WinForms.EntityGrip.Collect(gpSolid).Count == 3, "夹点：实心面逐角点各一枚");
+Ok(DwgParser.WinForms.EntityGrip.TryDrag(gpSolid, 2, new Vec2(9, 9))
+   && gpSolid.Corners[2] == new Vec2(9, 9) && gpSolid.Corners[0] == new Vec2(0, 0)
+   && gpSolid.Corners[1] == new Vec2(4, 0),
+   "夹点：拖第 3 个角点只改它，其余角点不动");
+Ok(!DwgParser.WinForms.EntityGrip.TryDrag(gpSolid, 3, new Vec2(0, 0)), "夹点：实心面索引上限由角点数决定");
+
+var gpSpline = new DwgEntity { Handle = 143, Kind = DwgEntityType.Spline };
+Ok(DwgParser.WinForms.EntityGrip.Collect(gpSpline).Count == 0
+   && !DwgParser.WinForms.EntityGrip.TryDrag(gpSpline, 0, new Vec2(1, 1)),
+   "夹点：样条既无夹点也拒绝拖动");
+
+// 收集顺序与写回索引必须一一对应：把每族 Collect 出的索引逐个喂回 TryDrag，必须全部成立
+bool gpPairOk = true;
+foreach (var g in DwgParser.WinForms.EntityGrip.Collect(gpLine))
+{
+    var clone = gpLine.Clone();
+    if (!DwgParser.WinForms.EntityGrip.TryDrag(clone, g.Index, g.Point)) gpPairOk = false;
+}
+foreach (var g in DwgParser.WinForms.EntityGrip.Collect(gpPoly))
+{
+    var clone = gpPoly.Clone();
+    if (!DwgParser.WinForms.EntityGrip.TryDrag(clone, g.Index, g.Point)) gpPairOk = false;
+}
+foreach (var g in DwgParser.WinForms.EntityGrip.Collect(gpSolid))
+{
+    var clone = gpSolid.Clone();
+    if (!DwgParser.WinForms.EntityGrip.TryDrag(clone, g.Index, g.Point)) gpPairOk = false;
+}
+foreach (var g in DwgParser.WinForms.EntityGrip.Collect(gpText))
+{
+    var clone = gpText.Clone();
+    if (!DwgParser.WinForms.EntityGrip.TryDrag(clone, g.Index, g.Point)) gpPairOk = false;
+}
+Ok(gpPairOk, "夹点：Collect 给出的每个索引 TryDrag 都成立（收集顺序与写回一一对应）");
+
 Console.WriteLine("== 合并几何（EntityJoin 直线族） ==");
 var jnA = new DwgEntity { Handle = 30, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
 var jnB = new DwgEntity { Handle = 31, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(10, 0) };
