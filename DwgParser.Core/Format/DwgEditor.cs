@@ -107,6 +107,11 @@ public static partial class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "rotateEntity", rt.Handle, st, why);
                         break;
+                    case ScaleEntityOp sc:
+                        why = RegisterScaleEntity(walk, sc, expectedShape, expectedPoly);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "scaleEntity", sc.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -210,6 +215,7 @@ public static partial class DwgEditor
         MovePolylineVertexOp _ => "movePolylineVertex",
         RemovePolylineVertexOp _ => "removePolylineVertex",
         RotateEntityOp _ => "rotateEntity",
+        ScaleEntityOp _ => "scaleEntity",
         _ => op.GetType().Name,
     };
 
@@ -602,7 +608,7 @@ public static partial class DwgEditor
                 : null;
         if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"
             or "moveEntity" or "setRadius" or "setEndpoint" or "movePolylineVertex"
-            or "removePolylineVertex" or "rotateEntity"))
+            or "removePolylineVertex" or "rotateEntity" or "scaleEntity"))
             return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);

@@ -60,6 +60,16 @@ public sealed record RemovePolylineVertexOp(ulong Handle, int Index) : EditOp(Ha
 public sealed record RotateEntityOp(ulong Handle, double BaseX, double BaseY,
     double AngleDeg) : EditOp(Handle);
 
+/// <summary>
+/// 以 (BaseX, BaseY) 为基点按等比比例 K（须 > 0）缩放一枚既有实体。
+/// 本轮实证 Line / Circle / Arc / LwPolyline：位置量（端点、圆心、顶点）乘 K，
+/// 长度量（半径、常数宽、顶点起止宽）乘 K；**角度量一律不动**（起止方位角、凸度都是无量纲的
+/// 形状参数，等比缩放后原样）；Z 向的高程/厚度本轮也不动（只做世界系 XY 面内等比）。
+/// K ≤ 0 直接拒：负比例等价于镜像，属另一套手性语义。
+/// </summary>
+public sealed record ScaleEntityOp(ulong Handle, double BaseX, double BaseY, double K)
+    : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

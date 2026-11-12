@@ -886,13 +886,71 @@ def gate_g9():
                                     fail.append("整圈旋转负例状态非 Rejected（{0}）".format(
                                         oc7.get("status")))
 
+                            # 腿 2g: scaleEntity（等比缩放：端点/圆心/顶点×k，半径与常数宽×k，角度/凸度不动）
+                            k0 = 2.0
+                            s_ls = (li_r["start"][0] * k0, li_r["start"][1] * k0)
+                            s_le = (li_r["end"][0] * k0, li_r["end"][1] * k0)
+                            s_pp = (pl_r["points"][0][0] * k0, pl_r["points"][0][1] * k0)
+                            s_ac = (ar_r["center"][0] * k0, ar_r["center"][1] * k0)
+                            cw0 = pl_r.get("constantWidth") or 0.0
+                            ops8 = os.path.join(GATE_DIR, "g9ops8.json")
+                            _wjson(ops8, {"ops": [
+                                {"op": "scaleEntity", "handle": li_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "k": k0},
+                                {"op": "scaleEntity", "handle": pl_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "k": k0},
+                                {"op": "scaleEntity", "handle": ar_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "k": k0},
+                            ]})
+                            out8 = os.path.join(GATE_DIR, "g9out-scl.dwg")
+                            rep8 = os.path.join(GATE_DIR, "g9rep-scl.json")
+                            rcC, _ = run([CLI, src2, "--ops", ops8, "--output", out8,
+                                          "--report", rep8], timeout=600)
+                            if rcC != 0:
+                                fail.append("缩放单 rc={0}".format(rcC))
+                            else:
+                                re8 = os.path.join(GATE_DIR, "g9re-scl.json")
+                                rcD, _ = run([CLI, out8, "--json", re8], timeout=600)
+                                d8 = load_json(re8) if rcD == 0 else None
+                                if d8 is None:
+                                    fail.append("缩放回读 rc={0}".format(rcD))
+                                else:
+                                    e8 = {e.get("handle"): e
+                                          for e in (d8.get("entities") or [])}
+                                    l8 = e8.get(li_r.get("handle"))
+                                    p8 = e8.get(pl_r.get("handle"))
+                                    a8 = e8.get(ar_r.get("handle"))
+                                    if (not l8
+                                            or not near(l8["start"][0], s_ls[0])
+                                            or not near(l8["end"][0], s_le[0])
+                                            or not near(l8["end"][1], s_le[1])):
+                                        fail.append("scaleEntity 直线端点回读不合（{0}）".format(
+                                            (l8 or {}).get("start")))
+                                    elif (not p8
+                                            or not near(p8["points"][0][0], s_pp[0])
+                                            or not near(p8["points"][0][1], s_pp[1])
+                                            or not near(p8.get("constantWidth") or 0.0, cw0 * k0)
+                                            or len(p8.get("bulges") or [])
+                                            != len(pl_r.get("bulges") or [])
+                                            or bool(p8.get("closed")) != bool(pl_r.get("closed"))):
+                                        fail.append("scaleEntity 多段线首点/常数宽/凸度/闭合不合")
+                                    elif (not a8
+                                            or not near(a8["center"][0], s_ac[0])
+                                            or not near(a8["radius"],
+                                                        (ar_r.get("radius") or 0.0) * k0)
+                                            or not near(a8.get("startAngle") or 0.0,
+                                                        ar_r["startAngle"])):
+                                        fail.append("scaleEntity 弧圆心/半径/起止角不合（{0}）".format(
+                                            (a8 or {}).get("center")))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/十一算子含 addPolyline+addLine/addCircle/addArc"
+        add("G9", "PASS", "编辑回路（setText/十二算子含 addPolyline+addLine/addCircle/addArc"
                           "/moveEntity 平移（含多段线）/setRadius 改半径/setEndpoint 改端点"
                           "/movePolylineVertex 改多段线顶点/removePolylineVertex 删多段线顶点"
                           "/rotateEntity 绕基点旋转（线端点/多段线顶点/弧圆心与起止角）"
+                          "/scaleEntity 等比缩放（端点/圆心/顶点/半径/常数宽×k，角度与凸度不动）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 

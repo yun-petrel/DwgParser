@@ -11,10 +11,14 @@ public static partial class DwgEditor
     /// <summary>
     /// 把读侧 LWPOLYLINE 拼成合成几何：顶点用给定表（改过的），其余字段一律按读侧值原样带走。
     /// 凸度/顶点宽度/厚度/常数宽/拉伸按「值非默认才置位」，默认即不写该流。
+    /// 给了 <paramref name="constantWidth"/> 时用它取代读侧常数宽（等比缩放要乘 k）。
     /// </summary>
     private static SyntheticPolyline BuildSyntheticPolyline(DwgEntity ent, double[] xs, double[] ys,
-        double[]? bulges = null, double[]? startWidths = null, double[]? endWidths = null)
-        => new()
+        double[]? bulges = null, double[]? startWidths = null, double[]? endWidths = null,
+        double? constantWidth = null)
+    {
+        double cw = constantWidth ?? ent.ConstantWidth;
+        return new()
         {
             X = xs,
             Y = ys,
@@ -25,8 +29,8 @@ public static partial class DwgEditor
                           ?? (ent.VertexStartWidths.Count > 0 ? ent.VertexStartWidths.ToArray() : null),
             EndWidths = endWidths
                         ?? (ent.VertexEndWidths.Count > 0 ? ent.VertexEndWidths.ToArray() : null),
-            HasConstantWidth = ent.ConstantWidth != 0,
-            ConstantWidth = ent.ConstantWidth,
+            HasConstantWidth = cw != 0,
+            ConstantWidth = cw,
             HasElevation = ent.Elevation != 0,
             Elevation = ent.Elevation,
             HasThickness = ent.Thickness != 0,
@@ -36,6 +40,7 @@ public static partial class DwgEditor
             ExtrusionY = 0,
             ExtrusionZ = ent.ExtrusionZ,
         };
+    }
 
     /// <summary>
     /// 改既有 LWPOLYLINE 的一枚顶点：只换顶点表里的一个数对，其余字段（凸度、顶点起止宽、
