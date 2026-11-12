@@ -1194,6 +1194,115 @@ def gate_g9():
                                         fail.append("阵列有 {0} 枚副本未对上位置".format(
                                             len(pool12)))
 
+                            # 腿 2l: offsetEntity（过给定点偏移复制：源不动，新枚等距平行/同心改半径）
+                            c_r = next((e for e in src_ents
+                                        if (e.get("kind") or "") == "Circle"), None)
+                            if not c_r:
+                                fail.append("kindee 缺 offsetEntity 圆候选")
+                            else:
+                                ldx0 = li_r["end"][0] - li_r["start"][0]
+                                ldy0 = li_r["end"][1] - li_r["start"][1]
+                                llen0 = math.hypot(ldx0, ldy0)
+                                if llen0 < 1e-12:
+                                    fail.append("offsetEntity 源直线退化")
+                                else:
+                                    onx0, ony0 = -ldy0 / llen0, ldx0 / llen0
+                                    omid = ((li_r["start"][0] + li_r["end"][0]) * 0.5,
+                                            (li_r["start"][1] + li_r["end"][1]) * 0.5)
+                                    o_tx = omid[0] + onx0 * 5.0
+                                    o_ty = omid[1] + ony0 * 5.0
+                                    o_ls = (li_r["start"][0] + onx0 * 5.0,
+                                            li_r["start"][1] + ony0 * 5.0)
+                                    o_le = (li_r["end"][0] + onx0 * 5.0,
+                                            li_r["end"][1] + ony0 * 5.0)
+                                    c_cc = c_r["center"]
+                                    c_r0 = c_r.get("radius") or 0.0
+                                    c_want = c_r0 + 1.0
+                                    a_cc = ar_r["center"]
+                                    a_r0 = ar_r.get("radius") or 0.0
+                                    a_want = a_r0 + 50.0
+                                    ops13 = os.path.join(GATE_DIR, "g9ops13.json")
+                                    _wjson(ops13, {"ops": [
+                                        {"op": "offsetEntity", "handle": li_r.get("handle"),
+                                         "tx": o_tx, "ty": o_ty},
+                                        {"op": "offsetEntity", "handle": c_r.get("handle"),
+                                         "tx": c_cc[0] + c_want, "ty": c_cc[1]},
+                                        {"op": "offsetEntity", "handle": ar_r.get("handle"),
+                                         "tx": a_cc[0] + a_want, "ty": a_cc[1]},
+                                    ]})
+                                    out13 = os.path.join(GATE_DIR, "g9out-offset.dwg")
+                                    rep13 = os.path.join(GATE_DIR, "g9rep-offset.json")
+                                    rcM, _ = run([CLI, src2, "--ops", ops13, "--output", out13,
+                                                  "--report", rep13], timeout=600)
+                                    if rcM != 0:
+                                        fail.append("偏移单 rc={0}".format(rcM))
+                                    else:
+                                        re13 = os.path.join(GATE_DIR, "g9re-offset.json")
+                                        rcN, _ = run([CLI, out13, "--json", re13], timeout=600)
+                                        d13 = load_json(re13) if rcN == 0 else None
+                                        if d13 is None:
+                                            fail.append("偏移回读 rc={0}".format(rcN))
+                                        else:
+                                            oc13 = (load_json(rep13) or {}).get(
+                                                "outcomes") or []
+                                            if (len(oc13) != 3
+                                                    or any(o.get("status") != "Applied"
+                                                           for o in oc13)):
+                                                fail.append("偏移单未三枚 Applied（{0}）".format(
+                                                    [o.get("status") for o in oc13]))
+                                            ents13 = d13.get("entities") or []
+                                            by13 = {e.get("handle"): e for e in ents13}
+                                            l13 = by13.get(li_r.get("handle"))
+                                            if (not l13
+                                                    or not near(l13["start"][0], li_r["start"][0])
+                                                    or not near(l13["start"][1],
+                                                                li_r["start"][1])):
+                                                fail.append("偏移动了源直线（{0}）".format(
+                                                    (l13 or {}).get("start")))
+                                            src_h2 = {e.get("handle") for e in src_ents}
+                                            new13 = [e for e in ents13
+                                                     if e.get("handle") not in src_h2]
+                                            if len(new13) != 3:
+                                                fail.append("偏移新增 {0} 枚（应为 3）".format(
+                                                    len(new13)))
+                                            pool13 = list(new13)
+                                            hit = next((e for e in pool13
+                                                        if e.get("kind") == "Line"
+                                                        and near(e["start"][0], o_ls[0])
+                                                        and near(e["start"][1], o_ls[1])
+                                                        and near(e["end"][0], o_le[0])
+                                                        and near(e["end"][1], o_le[1])), None)
+                                            if hit is None:
+                                                fail.append("直线偏移副本缺位（{0}）".format(o_ls))
+                                            else:
+                                                pool13.remove(hit)
+                                            hit = next((e for e in pool13
+                                                        if e.get("kind") == "Circle"
+                                                        and near(e["center"][0], c_cc[0])
+                                                        and near(e["center"][1], c_cc[1])
+                                                        and near(e["radius"], c_want)), None)
+                                            if hit is None:
+                                                fail.append("圆偏移副本缺位（r={0}）".format(c_want))
+                                            else:
+                                                pool13.remove(hit)
+                                            hit = next((e for e in pool13
+                                                        if e.get("kind") == "Arc"
+                                                        and near(e["center"][0], a_cc[0])
+                                                        and near(e["center"][1], a_cc[1])
+                                                        and near(e["radius"], a_want)
+                                                        and near(e["startAngle"],
+                                                                ar_r["startAngle"])
+                                                        and near(e["endAngle"],
+                                                                ar_r["endAngle"])), None)
+                                            if hit is None:
+                                                fail.append("弧偏移副本缺位（r={0}、起止角应不变）"
+                                                            .format(a_want))
+                                            else:
+                                                pool13.remove(hit)
+                                            if pool13:
+                                                fail.append("偏移有 {0} 枚副本未对上".format(
+                                                    len(pool13)))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
@@ -1208,6 +1317,7 @@ def gate_g9():
                           "/copyEntity 按位移复制（源逐位不动、新枚继承几何与层色）"
                           "/arrayRectEntity 矩形阵列（rows×cols-1 枚副本逐格对位）"
                           "/arrayPolarEntity 环形阵列（副本绕基点旋转，凸度与常数宽随角照抄）"
+                          "/offsetEntity 过点偏移复制（直线沿法向平移、圆/弧同心改半径、源不动）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 

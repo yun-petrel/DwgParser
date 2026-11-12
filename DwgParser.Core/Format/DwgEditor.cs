@@ -161,6 +161,12 @@ public static partial class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "arrayPolarEntity", ap.Handle, st, why);
                         break;
+                    case OffsetEntityOp ofs:
+                        why = RegisterOffsetEntity(file, tgt, walk, ofs, expectedShape,
+                            xform, paramEdited);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "offsetEntity", ofs.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -269,6 +275,7 @@ public static partial class DwgEditor
         CopyEntityOp _ => "copyEntity",
         ArrayRectEntityOp _ => "arrayRectEntity",
         ArrayPolarEntityOp _ => "arrayPolarEntity",
+        OffsetEntityOp _ => "offsetEntity",
         _ => op.GetType().Name,
     };
 

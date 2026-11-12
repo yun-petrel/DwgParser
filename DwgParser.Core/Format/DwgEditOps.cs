@@ -107,6 +107,14 @@ public sealed record ArrayRectEntityOp(ulong Handle, int Rows, int Cols, double 
 public sealed record ArrayPolarEntityOp(ulong Handle, double Bx, double By, int Count,
     double FillAngleDeg) : EditOp(Handle);
 
+/// <summary>
+/// 偏移复制（AutoCAD OFFSET 的「通过点」形态）：源保留不动，新枚过给定点 (Tx,Ty)、与原对象等距平行。
+/// 侧与距离都由同一个点给出，与前端口径逐条一致：
+/// 直线取 (T-起点)×方向/长度 作有符号距离；圆/弧取「点到圆心距离」作新半径（同心偏移不改扫角）。
+/// 多段线的段表求交斜接（线×圆、圆×圆）写回侧未实装，遇到即拒。
+/// </summary>
+public sealed record OffsetEntityOp(ulong Handle, double Tx, double Ty) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);
