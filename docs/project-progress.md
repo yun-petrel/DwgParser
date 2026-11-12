@@ -5,8 +5,8 @@
 
 ## 现势目标（2026-11-12）：前端编辑写回 DWG
 
-ADR-001 解冻推进：写侧新增帧已打通（`addMText`/`addPolyline` 落盘 + 回读自证），
-下一步接前端编辑与写侧登记、新对象句柄两条链。新增能力复用既有渲染与实体模型。
+ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（`moveEntity`，Line/Circle/Arc）；
+下一步接前端编辑。新增能力一律复用既有渲染与实体模型。
 
 当前基线：`tools/build.ps1` 0 警告 0 错误；十二门 **12/12 PASS**（G7 643/643、
 G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
@@ -70,16 +70,18 @@ G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
   基准线归一化到测量轴上；自证 `--dimordinate-check` 入 G10（51→52）。
 - **两线式角度标注（2026-11-12）**：`DANL` 四点定两条线，选角复用 `AngularSpan` 单一决议源；
   自证并入 `--dimangular-check`（G10 调用数不变）；七种标注子类型至此全部有构建器。
-- **写回新增帧（2026-11-12）**：`--ops` 可造 LwPolyline / Line / Circle / Arc 合成帧落盘（句柄 + owned 登记），
-  回读校验几何；AC1015 链首位宽装不下时诚实拒落；G9 增腿（AC1024 源实测 347→350）。
+- **写回新增帧（2026-11-12）**：`--ops` 可造 LwPolyline/Line/Circle/Arc 合成帧落盘（句柄 + owned 登记），
+  回读校验几何；AC1015 链首位宽不足时拒；G9 增腿（AC1024 源 347→350）。
+- **写回改既有几何（2026-11-12）**：`moveEntity` 平移既有 Line/Circle/Arc；几何段整段重编码、
+  帧内其它位不动；G9 增腿。
 
 ## 未解决项
 
-1. **MLeader fixture 缺失**：盘上无含 MLEADER 的 DWG，真实渲染回归无法覆盖（外部依赖）。
+1. **MLeader fixture 缺失**：盘上无含 MLEADER 的 DWG，渲染回归无法覆盖（外部依赖）。
 2. **MgF2→AC1015 HATCH 17C9A 源侧缺陷**：polyline path bulge BD 消费位偏移，同版本 reload
-   亦报错，测试断言已放宽为 `after.Errors <= before.Errors`。
-3. **跨 R2007 边界的渐变名集中字符串流**：逻辑层已验，缺真实 DWG 复核。
+   亦报错，断言已放宽为 `after.Errors <= before.Errors`。
+3. **跨 R2007 渐变名集中字符串流**：逻辑层已验，缺真实 DWG 复核。
 4. **前端编辑仍不写回 DWG**：各编辑命令只在本会话生效，保存仍写出旧内容（ADR-001）。
-   CLI 侧新增帧已打通（`addMText`/`addPolyline`，AC1018+ 落盘并回读自证）；AC1015 链首位宽不足时拒。
+   CLI 侧新增帧与改既有几何（`moveEntity`）已打通；AC1015 链首位宽不足时拒。
    仍缺：样条偏移、含弧段圆角/倒角、含弧段 JOIN、EXTEND 绕整圈外扩；无夹点族不参与 STRETCH。
    解冻路径见 `docs/decisions/ADR-001-frontend-edits-writeback.md`。

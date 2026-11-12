@@ -19,6 +19,12 @@ public sealed record AddMTextOp(double X, double Y, string Value, double Height,
 public sealed record AddPolylineOp(double[] X, double[] Y, bool Closed,
     string? Layer) : EditOp((ulong?)null);
 
+/// <summary>
+/// 平移一枚既有实体（只动几何，不动图层/颜色/厚度等其它字段）：本轮实证 Line / Circle / Arc 三族。
+/// 写侧走「几何段整段重编码」，own handle / EED / 公共实体数据仍按原字节搬运，故帧内其它位不受影响。
+/// </summary>
+public sealed record MoveEntityOp(ulong Handle, double Dx, double Dy) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

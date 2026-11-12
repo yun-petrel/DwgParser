@@ -1,0 +1,48 @@
+// AI生成
+using DwgParser.Core.IO;
+
+namespace DwgParser.Core.Objects;
+
+public static partial class DwgObjectStreamWriter
+{
+    private const short TypeArcCode = 0x11;
+    private const short TypeCircleCode = 0x12;
+
+    /// <summary>
+    /// 既有实体的几何段整段替换（moveEntity 等算子用）。命中且类型对得上时写新几何并返回 true，
+    /// 调用方随即跳过源几何搬运；未命中返回 false，仍走原 Carry 路径。
+    /// 口径与合成帧几何 body 成对——Line/Circle/Arc 三族共用同一套 writer，不引入第二套几何描述。
+    /// 含字符串流的对象一律不替换：字符串段紧邻几何段，无法只换几何而保真。
+    /// </summary>
+    private static bool TryWriteReplacedGeometry(BitWriter body, DwgObjectRecord rec)
+    {
+        var g = WriteSideEdits.GeometryEditFor(rec.Handle);
+        if (g is null) return false;
+        if (rec.StringFields.Count > 0) return false;
+        switch (g.Kind)
+        {
+            case SynthEntityKind.Line when rec.LogicalType == TypeLine && g.Line is { } ln:
+                WriteSyntheticLineBody(body, ln);
+                break;
+            case SynthEntityKind.Circle when rec.LogicalType == TypeCircleCode && g.Circle is { } ci:
+                WriteSyntheticCircleBody(body, ci);
+                break;
+            case SynthEntityKind.Arc when rec.LogicalType == TypeArcCode && g.Arc is { } ar:
+                WriteSyntheticArcBody(body, ar);
+                break;
+            default:
+                return false;
+        }
+        WriteSideEdits.ConsumeGeometryEdit(rec.Handle);
+        return true;
+    }
+
+    /// <summary>
+    /// 允许对「既有实体」重编码几何段的前置条件：已完整解码、无字符串流、
+    /// 且类型落在本轮实证过的三族（Line/Circle/Arc）之内。
+    /// 同版本也放行——这是几何替换唯一能落到帧上的通路（否则走原字节搬运）。
+    /// </summary>
+    private static bool CanReencodeGeometry(DwgObjectRecord rec)
+        => rec.CanReencodeEntity && rec.StringFields.Count == 0
+           && rec.LogicalType is TypeLine or TypeCircleCode or TypeArcCode;
+}

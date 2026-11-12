@@ -667,3 +667,41 @@ G9 四算子含 addPolyline 全 Applied、G10 52 次调用、G11 9 项哈希=基
 
 验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
 G9 七算子含三新算子全 Applied、G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。
+
+## 2026-11-12 写回：改既有实体几何（moveEntity）
+
+需求：落盘面此前只会「造新帧」（addMText/addPolyline/addLine/addCircle/addArc），
+改一枚既有实体的几何仍无通路。本轮先取最小可证的一步：按位移平移一枚既有实体，
+其余字段（图层、颜色、厚度、起止角、拉伸方向）一律原样不动。
+
+实现：
+- 写侧新增「几何段替换」登记与通路：`WriteSideEdits.MarkGeometryEdited(handle, GeometryEdit)`
+  记下期望几何；`DwgObjectStreamWriter.GeometryEdit.cs` 在 body 写完 own handle / EED /
+  公共实体数据之后、字符串段之前，用与合成帧**同一套** body writer（Line/Circle/Arc）写新几何，
+  并跳过源几何搬运——故帧内除几何段外的位一字不改。
+- 同版本也须重编码该枚 body 才能落到帧上：原先 `reencode` 只在跨版本为 true，同版本走原字节
+  搬运，替换永远不执行（首跑三枚全 Unapplied 的原因）。改为「命中几何替换时走
+  `CanReencodeGeometry`」——要求已完整解码、无字符串流、类型属三族，不再要求版本不同。
+- 算子 `moveEntity(handle, dx, dy)`：Line 平移两端点；Circle/Arc 平移圆心（半径、厚度、
+  起止角原样）。`DwgEditor.RegisterMoveEntity` 拒绝：零位移、非三族、OCS 拉伸方向 Z≠1、
+  对象流无对应记录、非存活实体。回读复用 `ShapeExpect`（线看起点X/起点Y/终点X，
+  圆/弧看心X/心Y/半径），并把该枚计入 touched 以排除出「未动指纹」。
+- CLI 解析 `moveEntity`（handle 必填、dx/dy 取数值）与帮助文案；G9 kindee 腿加一枚
+  moveEntity（须避开同单里被 delete 的那枚，否则先摘帧再回读即失踪——首跑即栽在此）。
+
+取舍：
+- 走「几何段整段重编码」而非「按位改 double」：前者复用合成帧 writer，与读侧口径天然成对；
+  后者在无字段位偏移记录的前提下要猜位置，等于再养一套几何描述。
+- 只开 Line/Circle/Arc：三族无字符串流、字段最少，几何段紧邻句柄流，替换后不牵动其它段。
+  LwPolyline 虽可重编码，但合成 writer 不带凸度/顶点宽度，会丢信息，故本轮不开。
+- 不做「只改半径」「只改某一端」等细粒度：本轮的证伪目标是「几何段替换通路成立」，
+  平移足以验证；细粒度语义留到通路被门禁覆盖之后再开。
+
+实证（`out/base/kindee测试260508.AC1024.dwg`，一次 ops 单三枚）：b54 Line 平移(+10,+5)
+start(1.5,2.5981)→(11.5,7.5981)、end(0,0)→(10,5)；1637 Circle 平移(-3,+7) center(0,0)→(-3,7)、
+r=2.4；198e7 Arc 平移(+4,-6) center→(715.4198,155.1981)、r=500。三枚全 Applied+verified，
+未动实体指纹前后相等，实体 347→347、对象 788→788、103,360 字节。
+负例：零位移 rc=1「射程外：位移为零，几何不变，不落盘」且产物不留。
+
+验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
+G9 腿含 moveEntity 全 Applied、G10 52 次调用、G11 9 项哈希=基线、G2/G3/G4 基线不变）。

@@ -538,8 +538,18 @@ def gate_g9():
             if not sa or not dl:
                 fail.append("kindee 缺 setAttrib/delete 候选")
             else:
+                # 腿 2a: 取一枚 Line 候选供 moveEntity（改既有实体几何）腿用
+                insp3_path = os.path.join(GATE_DIR, "g9inspect-line.json")
+                rcL, _ = run([CLI, src2, "--inspect", insp3_path, "--kind", "Line",
+                              "--limit", "4"], timeout=600)
+                insp3 = load_json(insp3_path) if rcL == 0 else None
+                # 须避开同单里被 delete 的那枚，否则它先被摘帧、moveEntity 回读即失踪
+                ln = next((c for c in (insp3 or {}).get("candidates") or []
+                           if c.get("handle") != dl.get("handle")), None)
+                if ln is None:
+                    fail.append("kindee 缺可平移的 Line 候选（moveEntity 腿）")
                 ops2 = os.path.join(GATE_DIR, "g9ops2.json")
-                _wjson(ops2, {"ops": [
+                ops_list = [
                     {"op": "setAttrib", "handle": sa.get("handle"), "text": "G9A", "tag": "G9TAG"},
                     {"op": "addMText", "x": 10.5, "y": 20.25, "value": "G9 新增注释", "height": 3.5},
                     {"op": "addPolyline", "closed": True,
@@ -548,7 +558,11 @@ def gate_g9():
                     {"op": "addCircle", "cx": 20, "cy": 30, "radius": 4.5},
                     {"op": "addArc", "cx": -8, "cy": 6, "radius": 3, "start": 0, "end": 90},
                     {"op": "delete", "handle": dl.get("handle")},
-                ]})
+                ]
+                if ln:
+                    ops_list.append({"op": "moveEntity", "handle": ln.get("handle"),
+                                     "dx": 10, "dy": 5})
+                _wjson(ops2, {"ops": ops_list})
                 out2 = os.path.join(GATE_DIR, "g9out-kindee.dwg")
                 rep2 = os.path.join(GATE_DIR, "g9rep-kindee.json")
                 rc, _ = run([CLI, src2, "--ops", ops2, "--output", out2,
@@ -616,10 +630,26 @@ def gate_g9():
                                 or not near(ae.get("endAngle"), 1.5707963267948966):
                             fail.append("kindee addArc 回读圆心/半径/止角不合")
 
+                        if ln:
+                            base2 = load_json(base_of(f2, "json")) or {}
+                            se = next((e for e in (base2.get("entities") or [])
+                                       if e.get("handle") == ln.get("handle")), None)
+                            me = next((e for e in ents
+                                       if e.get("handle") == ln.get("handle")), None)
+                            if not se or not me:
+                                fail.append("kindee moveEntity 回读缺该枚实体")
+                            elif not near(me.get("start", [None, None])[0],
+                                          se["start"][0] + 10) \
+                                    or not near(me.get("start", [None, None])[1],
+                                                se["start"][1] + 5):
+                                fail.append("kindee moveEntity 回读起点未按位移平移（{0}，源 {1}）".format(
+                                    me.get("start"), se.get("start")))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/七算子含 addPolyline+addLine/addCircle/addArc/负例 rc=2/edit-attr）")
+        add("G9", "PASS", "编辑回路（setText/七算子含 addPolyline+addLine/addCircle/addArc"
+                          "/moveEntity 改既有几何/负例 rc=2/edit-attr）")
 
 
 # --------------------------------------------------------------------------

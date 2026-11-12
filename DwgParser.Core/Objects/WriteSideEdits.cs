@@ -1,3 +1,4 @@
+// AI生成
 ﻿namespace DwgParser.Core.Objects;
 
 internal static class WriteSideEdits
@@ -20,7 +21,32 @@ internal static class WriteSideEdits
 
     public static bool HasPendingChanges
         => ObjectStreamEdited || OracleFrameBypass.HasPendingDrops
-           || DroppedHandles.Count > 0 || AttributeEdits.Count > 0;
+           || DroppedHandles.Count > 0 || AttributeEdits.Count > 0
+           || GeometryEdits.Count > 0;
+
+    /// <summary>
+    /// 既有实体的几何段整段替换登记：写侧在重编码 body 时用它取代源几何搬运，
+    /// 其余段（own handle / EED / common entity data）仍按原口径搬运，故帧内其它位不变。
+    /// 仅接受无字符串流的 Line/Circle/Arc（见 <see cref="GeometryEdit"/>）。
+    /// </summary>
+    public sealed record GeometryEdit(SynthEntityKind Kind, SyntheticLine? Line,
+        SyntheticCircle? Circle, SyntheticArc? Arc);
+
+    private static readonly Dictionary<ulong, GeometryEdit> GeometryEdits = new();
+
+    public static bool HasGeometryEdits => GeometryEdits.Count > 0;
+
+    public static void MarkGeometryEdited(ulong handle, GeometryEdit edit)
+        => GeometryEdits[handle] = edit;
+
+    public static GeometryEdit? GeometryEditFor(ulong handle)
+        => GeometryEdits.TryGetValue(handle, out var e) ? e : null;
+
+    public static void ConsumeGeometryEdit(ulong handle) => GeometryEdits.Remove(handle);
+
+    public static IReadOnlyCollection<ulong> UnappliedGeometryEdits => GeometryEdits.Keys;
+
+    public static void ClearGeometryEdits() => GeometryEdits.Clear();
 
 
     public sealed record StringFieldEdit(int FieldIndex, string Value);
@@ -59,6 +85,7 @@ internal static class WriteSideEdits
         ObjectStreamEdited = false;
         EditedWalk = null;
         AttributeEdits.Clear();
+        GeometryEdits.Clear();
         DroppedHandles.Clear();
     }
 }

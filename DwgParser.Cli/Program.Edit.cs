@@ -215,8 +215,16 @@ public static partial class Program
                         ops.Add(new AddArcOp(Num(j, "cx"), Num(j, "cy"), Num(j, "radius"),
                             Num(j, "start"), Num(j, "end"), larc));
                         break;
+                    case "moveEntity":
+                        if (hs is null)
+                        {
+                            err = $"#{i} moveEntity 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new MoveEntityOp(handle, Num(j, "dx"), Num(j, "dy")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity）。";
                         return false;
                 }
                 i++;

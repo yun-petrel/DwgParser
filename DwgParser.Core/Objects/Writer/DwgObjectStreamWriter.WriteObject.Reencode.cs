@@ -1,3 +1,4 @@
+// AI生成
 ﻿using DwgParser.Core.IO;
 
 namespace DwgParser.Core.Objects;
@@ -21,6 +22,9 @@ public static partial class DwgObjectStreamWriter
         else if (rec.EedBitLen <= 0)
             body.WriteBS(0);
         WriteCommonEntityData(body, rec, src, t);
+        // 既有实体几何段整段替换（moveEntity）：命中即写完几何并跳过源搬运，
+        // 后续段（字符串流→句柄流）仍由外层按原路处理，故帧内其它位不受影响。
+        if (TryWriteReplacedGeometry(body, rec)) return;
         if (!t.R2000 && !rec.SourceVersion.IsR2004Plus() && rec.LogicalType == TypeHatch)
             WriteHatchGradientIfUpgrade(body, rec, t);
         if (rec.LogicalType == TypeMText && rec.HasMTextPrefix && rec.MTextTailBitLen > 0

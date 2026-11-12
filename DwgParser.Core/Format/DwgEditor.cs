@@ -77,6 +77,11 @@ public static class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "addArc", newArcHandle, st, why);
                         break;
+                    case MoveEntityOp mv:
+                        why = RegisterMoveEntity(walk, mv, expectedShape);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "moveEntity", mv.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -174,6 +179,7 @@ public static class DwgEditor
         AddLineOp _ => "addLine",
         AddCircleOp _ => "addCircle",
         AddArcOp _ => "addArc",
+        MoveEntityOp _ => "moveEntity",
         _ => op.GetType().Name,
     };
 
@@ -376,6 +382,70 @@ public static class DwgEditor
     }
 
 
+    /// <summary>
+    /// 平移一枚既有实体：只改几何（Line 两端点 / Circle 圆心 / Arc 圆心），
+    /// 图层、颜色、厚度、起止角等其它字段原样保留（写侧只替换几何段）。
+    /// </summary>
+    private static string? RegisterMoveEntity(DwgObjectReader.WalkResult walk, MoveEntityOp mv,
+        Dictionary<ulong, ShapeExpect> expected)
+    {
+        if (!double.IsFinite(mv.Dx) || !double.IsFinite(mv.Dy))
+            return "射程外：moveEntity 的位移须为有限值。";
+        if (mv.Dx == 0 && mv.Dy == 0)
+            return "射程外：位移为零，几何不变，不落盘。";
+        var e = walk.Entities.Find(x => x.Handle == mv.Handle && !x.IsErased);
+        if (e is null) return $"射程外：h={mv.Handle:X} 不是本图里的存活实体。";
+        if (walk.Records.Find(r => r.Handle == mv.Handle) is null)
+            return $"射程外：h={mv.Handle:X} 在对象流里没有对应记录（写侧无重编码面）。";
+        if (Math.Abs(e.ExtrusionZ - 1.0) > 1e-9)
+            return "射程外：该枚的拉伸方向 Z 非 1（OCS 非默认），几何重编码只按世界系口径写，会改朝向。";
+        switch (e.Kind)
+        {
+            case DwgEntityType.Line:
+            {
+                var ln = new SyntheticLine
+                {
+                    StartX = e.Start.X + mv.Dx, StartY = e.Start.Y + mv.Dy, StartZ = e.StartZ,
+                    EndX = e.End.X + mv.Dx, EndY = e.End.Y + mv.Dy, EndZ = e.EndZ,
+                };
+                WriteSideEdits.MarkGeometryEdited(mv.Handle,
+                    new WriteSideEdits.GeometryEdit(SynthEntityKind.Line, ln, null, null));
+                expected[mv.Handle] = new ShapeExpect(DwgEntityType.Line,
+                    ln.StartX, ln.StartY, ln.EndX);
+                return null;
+            }
+            case DwgEntityType.Circle:
+            {
+                var ci = new SyntheticCircle
+                {
+                    CenterX = e.Center.X + mv.Dx, CenterY = e.Center.Y + mv.Dy,
+                    CenterZ = e.Elevation, Radius = e.Radius, Thickness = e.Thickness,
+                };
+                WriteSideEdits.MarkGeometryEdited(mv.Handle,
+                    new WriteSideEdits.GeometryEdit(SynthEntityKind.Circle, null, ci, null));
+                expected[mv.Handle] = new ShapeExpect(DwgEntityType.Circle,
+                    ci.CenterX, ci.CenterY, ci.Radius);
+                return null;
+            }
+            case DwgEntityType.Arc:
+            {
+                var ar = new SyntheticArc
+                {
+                    CenterX = e.Center.X + mv.Dx, CenterY = e.Center.Y + mv.Dy,
+                    CenterZ = e.Elevation, Radius = e.Radius, Thickness = e.Thickness,
+                    StartAngle = e.StartAngle, EndAngle = e.EndAngle,
+                };
+                WriteSideEdits.MarkGeometryEdited(mv.Handle,
+                    new WriteSideEdits.GeometryEdit(SynthEntityKind.Arc, null, null, ar));
+                expected[mv.Handle] = new ShapeExpect(DwgEntityType.Arc,
+                    ar.CenterX, ar.CenterY, ar.Radius);
+                return null;
+            }
+            default:
+                return $"射程外：moveEntity 本轮只实证 Line/Circle/Arc（该枚是 {e.Kind}）。";
+        }
+    }
+
     private static string? Verify(DwgObjectReader.WalkResult rw, OpOutcome o,
         IReadOnlyDictionary<ulong, string> expected,
         IReadOnlyDictionary<ulong, string> expectedTag,
@@ -389,7 +459,8 @@ public static class DwgEditor
             return rw.Entities.Any(e => e.Handle == o.Handle)
                 ? $"自证不合：产物回读里 h={o.Handle:X} 仍在场（删除未落盘）。"
                 : null;
-        if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"))
+        if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"
+            or "moveEntity"))
             return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);
