@@ -38,6 +38,13 @@ public sealed record SetRadiusOp(ulong Handle, double Radius) : EditOp(Handle);
 public sealed record SetEndpointOp(ulong Handle, bool IsStart, double X, double Y,
     double? Z) : EditOp(Handle);
 
+/// <summary>
+/// 改一枚既有 LWPOLYLINE 的第 Index 个顶点坐标（序号从 0 起，与读侧 Points 顺序一致）。
+/// 凸度、顶点起止宽、常数宽、厚度、拉伸、高程、闭合与多段线生成标志一律原样带走——
+/// 只换顶点表里的一个数对，其余字段不动。写侧与 <see cref="MoveEntityOp"/> 同一条几何段整段重编码通路。
+/// </summary>
+public sealed record MovePolylineVertexOp(ulong Handle, int Index, double X, double Y) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

@@ -701,11 +701,59 @@ def gate_g9():
                                         fail.append("setEndpoint 回读起点不合（{0} vs ({1},{2})）".format(
                                             (l3 or {}).get("start"), nx, ny))
 
+                        # 腿 2d: movePolylineVertex（改既有 LWPOLYLINE 一枚顶点，凸度/闭合保真）
+                        insp5_path = os.path.join(GATE_DIR, "g9inspect-poly.json")
+                        rcP, _ = run([CLI, src2, "--inspect", insp5_path, "--kind",
+                                      "LwPolyline", "--limit", "4"], timeout=600)
+                        insp5 = load_json(insp5_path) if rcP == 0 else None
+                        sp = next((c for c in (insp5 or {}).get("candidates") or []), None)
+                        pol = next((e for e in src_ents
+                                    if e.get("handle") == (sp or {}).get("handle")), None)
+                        if not sp or not pol or len(pol.get("points") or []) < 2:
+                            fail.append("kindee 缺 movePolylineVertex 腿候选或基线多段线")
+                        else:
+                            pts = pol["points"]
+                            vx = pts[1][0] + 0.5
+                            vy = pts[1][1] + 0.25
+                            old_bulges = pol.get("bulges") or []
+                            ops4 = os.path.join(GATE_DIR, "g9ops4.json")
+                            _wjson(ops4, {"ops": [
+                                {"op": "movePolylineVertex", "handle": sp.get("handle"),
+                                 "index": 1, "x": vx, "y": vy},
+                            ]})
+                            out4 = os.path.join(GATE_DIR, "g9out-poly.dwg")
+                            rep4 = os.path.join(GATE_DIR, "g9rep-poly.json")
+                            rc5, _ = run([CLI, src2, "--ops", ops4, "--output", out4,
+                                          "--report", rep4], timeout=600)
+                            if rc5 != 0:
+                                fail.append("多段线顶点单 rc={0}".format(rc5))
+                            else:
+                                re4 = os.path.join(GATE_DIR, "g9re-poly.json")
+                                rc6, _ = run([CLI, out4, "--json", re4], timeout=600)
+                                d4 = load_json(re4) if rc6 == 0 else None
+                                if d4 is None:
+                                    fail.append("多段线回读 rc={0}".format(rc6))
+                                else:
+                                    p4 = next((e for e in (d4.get("entities") or [])
+                                               if e.get("handle") == sp.get("handle")), None)
+                                    pts4 = (p4 or {}).get("points") or []
+                                    if not p4 or len(pts4) != len(pts):
+                                        fail.append("movePolylineVertex 回读顶点数不合")
+                                    elif not near(pts4[1][0], vx) or not near(pts4[1][1], vy):
+                                        fail.append("movePolylineVertex 回读 1 号顶点不合")
+                                    elif len(p4.get("bulges") or []) != len(old_bulges) or any(
+                                            abs(a - b) > 1e-9 for a, b in
+                                            zip(p4.get("bulges") or [], old_bulges)):
+                                        fail.append("movePolylineVertex 回读凸度流被带跑")
+                                    elif bool(p4.get("closed")) != bool(pol.get("closed")):
+                                        fail.append("movePolylineVertex 回读闭合标志被带跑")
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/八算子含 addPolyline+addLine/addCircle/addArc"
-                          "/moveEntity 平移/setRadius 改半径/setEndpoint 改端点/负例 rc=2/edit-attr）")
+        add("G9", "PASS", "编辑回路（setText/九算子含 addPolyline+addLine/addCircle/addArc"
+                          "/moveEntity 平移/setRadius 改半径/setEndpoint 改端点"
+                          "/movePolylineVertex 改多段线顶点/负例 rc=2/edit-attr）")
 
 
 # --------------------------------------------------------------------------

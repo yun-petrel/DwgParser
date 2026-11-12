@@ -252,8 +252,17 @@ public static partial class Program
                                 Num(j, "x"), Num(j, "y"), ez));
                         }
                         break;
+                    case "movePolylineVertex":
+                        if (hs is null)
+                        {
+                            err = $"#{i} movePolylineVertex 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new MovePolylineVertexOp(handle, (int)Num(j, "index"),
+                            Num(j, "x"), Num(j, "y")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex）。";
                         return false;
                 }
                 i++;

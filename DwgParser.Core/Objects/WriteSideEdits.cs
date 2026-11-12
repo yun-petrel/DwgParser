@@ -27,10 +27,10 @@ internal static class WriteSideEdits
     /// <summary>
     /// 既有实体的几何段整段替换登记：写侧在重编码 body 时用它取代源几何搬运，
     /// 其余段（own handle / EED / common entity data）仍按原口径搬运，故帧内其它位不变。
-    /// 仅接受无字符串流的 Line/Circle/Arc（见 <see cref="GeometryEdit"/>）。
+    /// 仅接受无字符串流的 Line/Circle/Arc/LwPolyline（见 <see cref="GeometryEdit"/>）。
     /// </summary>
     public sealed record GeometryEdit(SynthEntityKind Kind, SyntheticLine? Line,
-        SyntheticCircle? Circle, SyntheticArc? Arc);
+        SyntheticCircle? Circle, SyntheticArc? Arc, SyntheticPolyline? Polyline = null);
 
     private static readonly Dictionary<ulong, GeometryEdit> GeometryEdits = new();
 

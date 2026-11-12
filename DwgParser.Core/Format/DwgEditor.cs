@@ -92,6 +92,11 @@ public static class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "setEndpoint", se.Handle, st, why);
                         break;
+                    case MovePolylineVertexOp mvp:
+                        why = RegisterMovePolylineVertex(walk, mvp, expectedPoly);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "movePolylineVertex", mvp.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -192,6 +197,7 @@ public static class DwgEditor
         MoveEntityOp _ => "moveEntity",
         SetRadiusOp _ => "setRadius",
         SetEndpointOp _ => "setEndpoint",
+        MovePolylineVertexOp _ => "movePolylineVertex",
         _ => op.GetType().Name,
     };
 
@@ -313,8 +319,12 @@ public static class DwgEditor
         return null;
     }
 
-    /// <summary>多段线新增的回读期望：顶点数、首点、闭合标志。</summary>
-    private readonly record struct PolyExpect(int Count, double X0, double Y0, bool Closed);
+    /// <summary>
+    /// 多段线的回读期望：顶点数、首点、闭合标志。Index ≥ 0 时另验该序号的顶点坐标
+    /// （movePolylineVertex 用）；Bulges 非空时逐枚比对凸度流（改顶点不得把弧段写成直线）。
+    /// </summary>
+    private readonly record struct PolyExpect(int Count, double X0, double Y0, bool Closed,
+        int Index = -1, double VX = 0, double VY = 0, double[]? Bulges = null);
 
     private static string? RegisterAddPolyline(IDwgFile file, DwgVersion target,
         DwgObjectReader.WalkResult walk, AddPolylineOp p, Dictionary<ulong, PolyExpect> expected,
@@ -332,6 +342,61 @@ public static class DwgEditor
         if (newHandle == 0)
             return "射程外：R2000 宿主块头链首那枚引用装不下新句柄（同宽改写落空，不交出一枚无人认领的帧）。";
         expected[newHandle] = new PolyExpect(p.X.Length, p.X[0], p.Y[0], p.Closed);
+        return null;
+    }
+
+    /// <summary>
+    /// 改既有 LWPOLYLINE 的一枚顶点：只换顶点表里的一个数对，其余字段（凸度、顶点起止宽、
+    /// 常数宽、厚度、拉伸、高程、闭合、多段线生成标志）原样交给写侧重写。
+    /// 登记的首点/顶点数/闭合与顶点序号四条自证合起来 ≈ 「除该顶点外整枚未走样」。
+    /// </summary>
+    private static string? RegisterMovePolylineVertex(DwgObjectReader.WalkResult walk,
+        MovePolylineVertexOp op, Dictionary<ulong, PolyExpect> expected)
+    {
+        var ent = walk.Entities.Find(e => e.Handle == op.Handle && !e.IsErased);
+        if (ent is null) return $"射程外：h={op.Handle:X} 不是本图里的存活实体。";
+        if (ent.Kind != DwgEntityType.LwPolyline)
+            return $"射程外：movePolylineVertex 只接 LWPOLYLINE，本枚是 {ent.Kind}。";
+        int count = ent.Points.Count;
+        if (count == 0) return $"射程外：h={op.Handle:X} 的顶点表为空。";
+        if (op.Index < 0 || op.Index >= count)
+            return $"射程外：顶点序号 {op.Index} 越界（本枚 {count} 个顶点，合法 0..{count - 1}）。";
+        if (!walk.Records.Any(r => r.Handle == op.Handle))
+            return $"射程外：h={op.Handle:X} 在对象流里没有对应记录（写侧无搬运面）。";
+        var cur = ent.Points[op.Index];
+        if (Math.Abs(cur.X - op.X) <= 1e-12 && Math.Abs(cur.Y - op.Y) <= 1e-12)
+            return "射程外：给定坐标与原顶点一致，几何不变，不落盘。";
+
+        var xs = new double[count];
+        var ys = new double[count];
+        for (int i = 0; i < count; i++) { xs[i] = ent.Points[i].X; ys[i] = ent.Points[i].Y; }
+        xs[op.Index] = op.X;
+        ys[op.Index] = op.Y;
+
+        var poly = new SyntheticPolyline
+        {
+            X = xs,
+            Y = ys,
+            Closed = ent.Closed,
+            PlineGen = ent.PlineGen,
+            Bulges = ent.Bulges.Count > 0 ? ent.Bulges.ToArray() : null,
+            StartWidths = ent.VertexStartWidths.Count > 0 ? ent.VertexStartWidths.ToArray() : null,
+            EndWidths = ent.VertexEndWidths.Count > 0 ? ent.VertexEndWidths.ToArray() : null,
+            HasConstantWidth = ent.ConstantWidth != 0,
+            ConstantWidth = ent.ConstantWidth,
+            HasElevation = ent.Elevation != 0,
+            Elevation = ent.Elevation,
+            HasThickness = ent.Thickness != 0,
+            Thickness = ent.Thickness,
+            HasExtrusion = Math.Abs(ent.ExtrusionZ - 1.0) > 1e-12,
+            ExtrusionX = 0,
+            ExtrusionY = 0,
+            ExtrusionZ = ent.ExtrusionZ,
+        };
+        WriteSideEdits.MarkGeometryEdited(op.Handle,
+            new WriteSideEdits.GeometryEdit(SynthEntityKind.LwPolyline, null, null, null, poly));
+        expected[op.Handle] = new PolyExpect(count, xs[0], ys[0], ent.Closed,
+            op.Index, op.X, op.Y, poly.Bulges);
         return null;
     }
 
@@ -560,7 +625,7 @@ public static class DwgEditor
                 ? $"自证不合：产物回读里 h={o.Handle:X} 仍在场（删除未落盘）。"
                 : null;
         if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"
-            or "moveEntity" or "setRadius" or "setEndpoint"))
+            or "moveEntity" or "setRadius" or "setEndpoint" or "movePolylineVertex"))
             return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);
@@ -588,6 +653,29 @@ public static class DwgEditor
                     why.Add($"首点不是给定值（给定 ({poly.X0},{poly.Y0}) / 产物 ({e.Points[0].X},{e.Points[0].Y})）");
                 if (e.Closed != poly.Closed)
                     why.Add($"闭合标志不等（给定 {poly.Closed} / 产物 {e.Closed}）");
+                if (poly.Bulges is { Length: > 0 } wantBulges)
+                {
+                    if (e.Bulges.Count != wantBulges.Length)
+                        why.Add($"凸度流长度不等（给定 {wantBulges.Length} / 产物 {e.Bulges.Count}）");
+                    else
+                    {
+                        for (int bi = 0; bi < wantBulges.Length; bi++)
+                        {
+                            if (Math.Abs(e.Bulges[bi] - wantBulges[bi]) <= 1e-9) continue;
+                            why.Add($"第 {bi} 号凸度不是原值（给定 {wantBulges[bi]} / 产物 {e.Bulges[bi]}）");
+                            break;
+                        }
+                    }
+                }
+                if (poly.Index >= 0)
+                {
+                    if (poly.Index >= e.Points.Count)
+                        why.Add($"第 {poly.Index} 号顶点不存在（产物仅 {e.Points.Count} 个顶点）");
+                    else if (Math.Abs(e.Points[poly.Index].X - poly.VX) > 1e-6
+                             || Math.Abs(e.Points[poly.Index].Y - poly.VY) > 1e-6)
+                        why.Add($"第 {poly.Index} 号顶点不是给定值（给定 ({poly.VX},{poly.VY}) / " +
+                                $"产物 ({e.Points[poly.Index].X},{e.Points[poly.Index].Y})）");
+                }
             }
         }
         if (expectedShape.TryGetValue(o.Handle, out var sh))

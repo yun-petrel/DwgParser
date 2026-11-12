@@ -737,3 +737,44 @@ G9 腿含 moveEntity 全 Applied、G10 52 次调用、G11 9 项哈希=基线、G
 
 验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
 G9 含 setRadius/setEndpoint 全 Applied、G10 52 次调用、G11 9 项哈希=基线、G2/G3/G4 不变）。
+
+## 2026-11-12 写回：改多段线顶点（movePolylineVertex）
+
+需求：几何改写已覆盖 Line/Circle/Arc 三族，但真实图里「只挪一个多段线拐点」比整枚平移更常见。
+多段线的坐标不是三个数，而是一张顶点表，旁边还挂着逐顶点凸度与起止宽——要证明这条通路
+能保真，必须让「改一个顶点」与「其余字段原样」同时成立。
+
+实现：
+- `SyntheticPolyline` 从「X/Y + 闭合 + 高程」扩到完整口径：逐顶点 `Bulges`、`StartWidths`/`EndWidths`、
+  `HasConstantWidth`/`ConstantWidth`、`HasThickness`/`Thickness`、`HasExtrusion` + 三维拉伸。
+- `WriteSyntheticPolylineBody` 按 `LwPolylineEntity.ReadBody` 的位序重写：`BS flag`（512 闭合 /
+  256 多段线生成 / 8 高程 / 4 常数宽 / 2 厚度 / 1 拉伸 / 16 凸度流 / 32 宽度流）→ 常数宽 →
+  高程 → 厚度 → 拉伸（读侧是 `Read3BD`，故写三枚 BD，与 Circle 的 `WriteBE` 不是同一口径）→
+  `BL 顶点数` → 可选 `BL 凸度数`/`BL 宽度数` → 顶点（首点 2RD、其余 DD 差分）→ 凸度 → 起止宽对。
+- 算子 `movePolylineVertex(handle, index, x, y)`：只换顶点表里的一个数对；凸度、顶点宽度、常数宽、
+  厚度、拉伸、高程、闭合、多段线生成标志一律按读侧值原样交给写侧重写。
+- 写侧复用同一条几何段替换通路（`TryWriteReplacedGeometry` 加 `0x4D` 分支、`CanReencodeGeometry`
+  白名单加 LwPolyline），仍要求「无字符串流」。
+- 回读期望 `PolyExpect` 增三件：`Index`/`VX`/`VY`（该序号顶点坐标）与 `Bulges`（逐枚 1e-9 比对），
+  与既有的顶点数/首点/闭合三条合成「除该顶点外整枚未走样」的实证。
+- CLI 解析与帮助文案同步；G9 新增腿 2d（kindee 取一枚多段线，改 1 号顶点 +0.5/+0.25，
+  断言顶点数、该顶点、凸度流、闭合四项）。
+
+取舍：
+- 不逐位改 double 而整枚重写：写侧与读侧共用合成 writer，口径天然成对，不养第二套几何描述；
+  代价是「值等价、字节可能不同」，故断言只看值。
+- 只开 LwPolyline，不开 Polyline2D：后者的顶点是独立实体（VERTEX 帧 + SEQEND），改一个顶点要
+  同步三枚帧的几何与计数，属另一条通路。
+- 凸度/宽度/厚度/常数宽/拉伸都用「值非默认才置位」：默认值不写，避免无谓膨胀 flag；
+  读回值不变即认为保真。
+- 顶点序号越界、非多段线、坐标与原值一致三条一律在入口拒（后者属「几何不变，不落盘」）。
+
+实证（`out/base/kindee测试260508.AC1024.dwg`，实体 347）：104cb 是「两端半圆弧闭合多段线」，
+2 顶点 + 凸度 [1,1]；把 1 号顶点 (0.0625,0) 改成 (0.5,0.25) 后回读顶点
+[[-0.0625,0],[0.5,0.25]]、凸度仍是 [1,1]、闭合仍为 true —— 弧段没有被写成直线。
+产物 103,168 字节，实体 347→347、对象 788→788、未动实体指纹前后相等。
+负例：1a8d0 给 index=9（该枚 4 顶点）→ Rejected「顶点序号 9 越界（合法 0..3）」、rc=1、产物不留。
+
+验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G9 九算子腿全绿，
+含 movePolylineVertex 的顶点/凸度/闭合回读断言；G7 643/643、G12 647/647、G10 52 次调用、
+G11 9 项哈希=基线、G2/G3/G4 不变）。

@@ -139,20 +139,47 @@ public static partial class DwgObjectStreamWriter
 
     private static void WriteSyntheticPolylineBody(BitWriter w, SyntheticPolyline p)
     {
+        int n = Math.Min(p.X.Length, p.Y.Length);
+        var bulges = p.Bulges;
+        var sw = p.StartWidths;
+        var ew = p.EndWidths;
+        bool hasBulge = n > 0 && bulges is { Length: > 0 };
+        bool hasWidth = n > 0 && sw is { Length: > 0 } && ew is { Length: > 0 };
         short flag = 0;
         if (p.Closed) flag |= 512;
         if (p.PlineGen) flag |= 256;
         if (p.HasElevation) flag |= 8;
+        if (p.HasConstantWidth) flag |= 4;
+        if (p.HasThickness) flag |= 2;
+        if (p.HasExtrusion) flag |= 1;
+        if (hasBulge) flag |= 16;
+        if (hasWidth) flag |= 32;
         w.WriteBS(flag);
+        // 位序与 LwPolylineEntity.ReadBody 成对：4 → 8 → 2 → 1
+        if (p.HasConstantWidth) w.WriteBD(p.ConstantWidth);
         if (p.HasElevation) w.WriteBD(p.Elevation);
-        int n = Math.Min(p.X.Length, p.Y.Length);
+        if (p.HasThickness) w.WriteBD(p.Thickness);
+        if (p.HasExtrusion)
+        {
+            // 读侧是 Read3BD（与 Circle 的 WriteBE 不同口径），故按三枚 BD 写。
+            w.WriteBD(p.ExtrusionX); w.WriteBD(p.ExtrusionY); w.WriteBD(p.ExtrusionZ);
+        }
         w.WriteBL(n);
         if (n == 0) return;
+        if (hasBulge) w.WriteBL(Math.Min(bulges!.Length, n));
+        if (hasWidth) w.WriteBL(Math.Min(Math.Min(sw!.Length, ew!.Length), n));
         w.WriteRD(p.X[0]); w.WriteRD(p.Y[0]);
         for (int i = 1; i < n; i++)
         {
             w.WriteDD(p.X[i], p.X[i - 1]);
             w.WriteDD(p.Y[i], p.Y[i - 1]);
+        }
+        if (hasBulge)
+            for (int i = 0; i < Math.Min(bulges!.Length, n); i++) w.WriteBD(bulges[i]);
+        if (hasWidth)
+        {
+            int nw = Math.Min(Math.Min(sw!.Length, ew!.Length), n);
+            for (int i = 0; i < nw; i++) { w.WriteBD(sw[i]); w.WriteBD(ew[i]); }
         }
     }
 

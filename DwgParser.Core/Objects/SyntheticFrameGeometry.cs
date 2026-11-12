@@ -38,6 +38,22 @@ public sealed class SyntheticPolyline
     public double[] Y = Array.Empty<double>();
     public bool HasElevation;
     public double Elevation;
+
+    /// <summary>逐顶点凸度；null 表示本枚无凸度流（flag bit16 不置）。</summary>
+    public double[]? Bulges;
+
+    /// <summary>逐顶点起/止宽；null 表示本枚无顶点宽度流（flag bit32 不置）。</summary>
+    public double[]? StartWidths;
+    public double[]? EndWidths;
+
+    public bool HasConstantWidth;
+    public double ConstantWidth;
+
+    public bool HasThickness;
+    public double Thickness;
+
+    public bool HasExtrusion;
+    public double ExtrusionX, ExtrusionY, ExtrusionZ = 1;
 }
 
 /// <summary>直线：两端点三维坐标。写侧统一「Z 非零」旗标关闭不了就全写（zIsZero=false）。</summary>
