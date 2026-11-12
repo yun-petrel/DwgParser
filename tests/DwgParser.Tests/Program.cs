@@ -408,6 +408,114 @@ Ok(crOk && Math.Abs(nKrA.End.X) < 1e-9 && Math.Abs(nKrA.End.Y) < 1e-9
 Ok(!DwgParser.WinForms.EntityFillet.TryCorner(cnA, cnPar, out _, out _, out var crWhyP)
    && crWhyP.Contains("平行"), "角接：平行线被拒（无交点）");
 
+Console.WriteLine("== 镜像几何（EntityMirror 手性翻转） ==");
+// 镜像线取 x=0 竖直轴：φ=π/2，反射 (x,y) -> (-x,y)，方向角 θ -> π-θ。
+// 反射带手性翻转，最容易漏的三处：弧/椭圆起止角必须互换（否则得到补弧）、
+// 多段线凸度取反（否则弧段弯到另一侧）、块参照 ScaleY 取负（否则块内非对称图形留在原位）。
+// 期望值全部由公式独立算出（π-θ、端点镜像、2φ-θ 叠两次回到原值），不抄实现输出。
+const double mrHalfPi = Math.PI / 2;
+var mrLine = new DwgEntity { Handle = 70, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+Ok(DwgParser.WinForms.EntityMirror.CanMirror(mrLine), "镜像：直线可镜像");
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrLine, 0, 0, 0, 1), "镜像：竖直轴求解成功");
+Ok(Math.Abs(mrLine.End.X + 10) < 1e-9 && Math.Abs(mrLine.End.Y) < 1e-9,
+   "镜像：直线 (0,0)-(10,0) 关于 x=0 变成 (0,0)-(-10,0)");
+Ok(Math.Abs(mrLine.Start.X) < 1e-9 && Math.Abs(mrLine.Start.Y) < 1e-9, "镜像：落在轴上的端点不动");
+
+var mrCircle = new DwgEntity { Handle = 71, Kind = DwgEntityType.Circle, Center = new Vec2(3, 4), Radius = 5 };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrCircle, 0, 0, 0, 1)
+   && Math.Abs(mrCircle.Center.X + 3) < 1e-9 && Math.Abs(mrCircle.Center.Y - 4) < 1e-9
+   && Math.Abs(mrCircle.Radius - 5) < 1e-9, "镜像：圆心 (3,4) -> (-3,4)，半径不变");
+
+// 弧 CCW 0 -> π/2，端点 (5,0) 与 (2,3)。镜像后两端点落到 (-5,0) 与 (-2,3)，
+// 而 CCW 从 (-2,3) 走到 (-5,0) 才是同一段弧 => start=π/2、end=π。
+// 若只做 2φ-θ 不互换起止，会得到从 π 走到 π/2 的补弧（画出另一侧的 3/4 圆）。
+var mrArc = new DwgEntity { Handle = 72, Kind = DwgEntityType.Arc,
+    Center = new Vec2(2, 0), Radius = 3, StartAngle = 0, EndAngle = mrHalfPi };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrArc, 0, 0, 0, 1), "镜像：圆弧求解成功");
+Ok(Math.Abs(mrArc.Center.X + 2) < 1e-9, "镜像：弧心 (2,0) -> (-2,0)");
+Ok(Math.Abs(mrArc.StartAngle - mrHalfPi) < 1e-9 && Math.Abs(mrArc.EndAngle - Math.PI) < 1e-9,
+   "镜像：弧起止互换再取 π-θ => start=π/2、end=π（不是补弧 π..π/2）");
+Ok(Math.Abs(mrArc.Center.X + 3 * Math.Cos(mrArc.StartAngle) + 2) < 1e-9
+   && Math.Abs(mrArc.Center.Y + 3 * Math.Sin(mrArc.StartAngle) - 3) < 1e-9,
+   "镜像：新弧起点 = 原终点的镜像 (-2,3)");
+Ok(Math.Abs(mrArc.Center.X + 3 * Math.Cos(mrArc.EndAngle) + 5) < 1e-9
+   && Math.Abs(mrArc.Center.Y + 3 * Math.Sin(mrArc.EndAngle)) < 1e-9,
+   "镜像：新弧终点 = 原起点的镜像 (-5,0)，扫角仍 90 度");
+
+var mrPoly = new DwgEntity { Handle = 73, Kind = DwgEntityType.LwPolyline };
+mrPoly.Points.AddRange(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(10, 10) });
+mrPoly.Bulges.Add(1.0);
+mrPoly.Bulges.Add(-0.5);
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrPoly, 0, 0, 0, 1), "镜像：多段线求解成功");
+Ok(Math.Abs(mrPoly.Points[1].X + 10) < 1e-9 && Math.Abs(mrPoly.Points[2].X + 10) < 1e-9
+   && Math.Abs(mrPoly.Points[2].Y - 10) < 1e-9, "镜像：顶点 (10,0)/(10,10) -> (-10,0)/(-10,10)");
+Ok(Math.Abs(mrPoly.Bulges[0] + 1.0) < 1e-9 && Math.Abs(mrPoly.Bulges[1] - 0.5) < 1e-9,
+   "镜像：凸度整体取反（1 -> -1、-0.5 -> 0.5），弧段不留在弦的另一侧");
+
+var mrText = new DwgEntity { Handle = 74, Kind = DwgEntityType.Text, Start = new Vec2(1, 2),
+    Rotation = Math.PI / 6, AlignmentPoint = new Vec2(99, 99) };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrText, 0, 0, 0, 1), "镜像：文字求解成功");
+Ok(Math.Abs(mrText.Start.X + 1) < 1e-9 && Math.Abs(mrText.Start.Y - 2) < 1e-9, "镜像：文字插入点 (1,2) -> (-1,2)");
+Ok(Math.Abs(mrText.Rotation - 5 * Math.PI / 6) < 1e-9, "镜像：字向 π/6 -> 5π/6（2φ-θ）");
+Ok(Math.Abs(mrText.AlignmentPoint.X - 99) < 1e-9 && Math.Abs(mrText.AlignmentPoint.Y - 99) < 1e-9,
+   "镜像：未用对齐（HorizMode=0）时对齐点不动");
+
+var mrTextJ = new DwgEntity { Handle = 75, Kind = DwgEntityType.Text, Start = new Vec2(1, 2),
+    Rotation = 0, HorizMode = 2, AlignmentPoint = new Vec2(7, 8) };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrTextJ, 0, 0, 0, 1)
+   && Math.Abs(mrTextJ.AlignmentPoint.X + 7) < 1e-9 && Math.Abs(mrTextJ.AlignmentPoint.Y - 8) < 1e-9,
+   "镜像：justified 文字的对齐点跟着反射 (7,8) -> (-7,8)");
+
+var mrIns = new DwgEntity { Handle = 76, Kind = DwgEntityType.Insert, Start = new Vec2(1, 2),
+    Rotation = Math.PI / 6, ScaleX = 2, ScaleY = 3, ScaleZ = 1 };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrIns, 0, 0, 0, 1), "镜像：块参照求解成功");
+Ok(Math.Abs(mrIns.Start.X + 1) < 1e-9 && Math.Abs(mrIns.Rotation - 5 * Math.PI / 6) < 1e-9
+   && Math.Abs(mrIns.ScaleY + 3) < 1e-9 && Math.Abs(mrIns.ScaleX - 2) < 1e-9 && Math.Abs(mrIns.ScaleZ - 1) < 1e-9,
+   "镜像：块插入点 (-1,2)、角度 5π/6、ScaleY 3 -> -3（ScaleX/ScaleZ 不动）");
+
+var mrEll = new DwgEntity { Handle = 77, Kind = DwgEntityType.Ellipse, Center = new Vec2(4, 0),
+    Start = new Vec2(2, 0), StartAngle = 0, EndAngle = Math.PI };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrEll, 0, 0, 0, 1), "镜像：椭圆求解成功");
+Ok(Math.Abs(mrEll.Center.X + 4) < 1e-9 && Math.Abs(mrEll.Start.X + 2) < 1e-9 && Math.Abs(mrEll.Start.Y) < 1e-9,
+   "镜像：椭圆圆心 (4,0) -> (-4,0)，长轴向量 (2,0) -> (-2,0)");
+Ok(Math.Abs(mrEll.Center.X + mrEll.Start.X + 6) < 1e-9, "镜像：椭圆长轴端点 (6,0) -> (-6,0)");
+
+var mrPt = new DwgEntity { Handle = 78, Kind = DwgEntityType.Point, Start = new Vec2(3, 4) };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrPt, 0, 0, 0, 1)
+   && Math.Abs(mrPt.Start.X + 3) < 1e-9 && Math.Abs(mrPt.Start.Y - 4) < 1e-9, "镜像：点 (3,4) -> (-3,4)");
+
+var mrSl = new DwgEntity { Handle = 79, Kind = DwgEntityType.Solid, SolidFill = true };
+mrSl.Corners.AddRange(new[] { new Vec2(0, 0), new Vec2(4, 0), new Vec2(4, 4) });
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrSl, 0, 0, 0, 1)
+   && Math.Abs(mrSl.Corners[1].X + 4) < 1e-9 && Math.Abs(mrSl.Corners[2].X + 4) < 1e-9
+   && Math.Abs(mrSl.Corners[2].Y - 4) < 1e-9,
+   "镜像：实心面全部角点反射（顶点序不动，绕序由几何翻转）");
+
+// 斜轴 y=x（过 (1,1)-(3,3)）：φ=π/4，反射即交换 x/y
+var mrDiag = new DwgEntity { Handle = 80, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrDiag, 1, 1, 3, 3)
+   && Math.Abs(mrDiag.End.X) < 1e-9 && Math.Abs(mrDiag.End.Y - 10) < 1e-9,
+   "镜像：关于 y=x 斜轴，(0,0)-(10,0) -> (0,0)-(0,10)");
+
+// 对合性：反射的逆就是它自己，撤销 = 同一线再镜像一次；两次叠必须回到原值
+var mrTwice = new DwgEntity { Handle = 81, Kind = DwgEntityType.Arc,
+    Center = new Vec2(2, 1), Radius = 3, StartAngle = 0.3, EndAngle = 1.7 };
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrTwice, 1, 1, 3, 5), "镜像：斜轴求解成功（对合性用例）");
+Ok(DwgParser.WinForms.EntityMirror.TryMirror(mrTwice, 1, 1, 3, 5), "镜像：同一线再镜像一次（撤销路径）");
+Ok(Math.Abs(mrTwice.Center.X - 2) < 1e-9 && Math.Abs(mrTwice.Center.Y - 1) < 1e-9
+   && Math.Abs(mrTwice.StartAngle - 0.3) < 1e-9 && Math.Abs(mrTwice.EndAngle - 1.7) < 1e-9,
+   "镜像：两次镜像回到原值（起止角 2φ-(2φ-θ) = θ）");
+
+var mrKeep = new DwgEntity { Handle = 82, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+Ok(!DwgParser.WinForms.EntityMirror.TryMirror(mrKeep, 2, 2, 2, 2), "镜像：退化镜像线（两点重合）被拒");
+Ok(Math.Abs(mrKeep.End.X - 10) < 1e-9 && Math.Abs(mrKeep.Start.X) < 1e-9, "镜像：被拒时实体一个坐标都不动");
+var mrHatch = new DwgEntity { Handle = 83, Kind = DwgEntityType.Hatch };
+Ok(!DwgParser.WinForms.EntityMirror.CanMirror(mrHatch)
+   && !DwgParser.WinForms.EntityMirror.TryMirror(mrHatch, 0, 0, 0, 1),
+   "镜像：填充不参与（几何来自边界段，改锚点不等于反射）");
+var mrDim = new DwgEntity { Handle = 84, Kind = DwgEntityType.Dimension };
+Ok(!DwgParser.WinForms.EntityMirror.CanMirror(mrDim), "镜像：标注不参与（显示内容由匿名块渲染）");
+
 Console.WriteLine("== 合并几何（EntityJoin 直线族） ==");
 var jnA = new DwgEntity { Handle = 30, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
 var jnB = new DwgEntity { Handle = 31, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(10, 0) };
