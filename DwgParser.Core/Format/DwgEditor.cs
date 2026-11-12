@@ -163,7 +163,7 @@ public static partial class DwgEditor
                         break;
                     case OffsetEntityOp ofs:
                         why = RegisterOffsetEntity(file, tgt, walk, ofs, expectedShape,
-                            xform, paramEdited);
+                            expectedPoly, xform, paramEdited);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "offsetEntity", ofs.Handle, st, why);
                         break;

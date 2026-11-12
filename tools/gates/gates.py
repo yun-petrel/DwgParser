@@ -1303,6 +1303,103 @@ def gate_g9():
                                                 fail.append("偏移有 {0} 枚副本未对上".format(
                                                     len(pool13)))
 
+    # 腿 2m: offsetEntity 多段线（闭合直线多段线整圈外扩 / 含弧多段线同心改半径）
+    plm = next((e for e in src_ents
+                if (e.get("kind") or "") == "LwPolyline" and e.get("closed")
+                and len(e.get("points") or []) >= 4
+                and not [b for b in (e.get("bulges") or []) if abs(b) > 1e-12]), None)
+    pla = next((e for e in src_ents
+                if (e.get("kind") or "") == "LwPolyline" and e.get("closed")
+                and [b for b in (e.get("bulges") or []) if abs(b) > 1e-12]), None)
+    if not plm or not pla:
+        fail.append("kindee 缺多段线偏移腿候选（闭合直线多段线/含弧多段线）")
+    else:
+        mp = [(p[0], p[1]) for p in plm["points"]]
+        mxmin = min(p[0] for p in mp)
+        mxmax = max(p[0] for p in mp)
+        mymin = min(p[1] for p in mp)
+        mymax = max(p[1] for p in mp)
+        mthr = (mxmin - 5.0, (mymin + mymax) * 0.5)
+        ap = [(p[0], p[1]) for p in pla["points"]]
+        acx = sum(p[0] for p in ap) / len(ap)
+        acy = sum(p[1] for p in ap) / len(ap)
+        ar0 = max(math.hypot(p[0] - acx, p[1] - acy) for p in ap)
+        awant = ar0 + 0.05
+        ops14 = os.path.join(GATE_DIR, "g9ops14.json")
+        _wjson(ops14, {"ops": [
+            {"op": "offsetEntity", "handle": plm.get("handle"),
+             "tx": mthr[0], "ty": mthr[1]},
+            {"op": "offsetEntity", "handle": pla.get("handle"),
+             "tx": acx + awant, "ty": acy},
+        ]})
+        out14 = os.path.join(GATE_DIR, "g9out-offpoly.dwg")
+        rep14 = os.path.join(GATE_DIR, "g9rep-offpoly.json")
+        rcO, _ = run([CLI, src2, "--ops", ops14, "--output", out14,
+                      "--report", rep14], timeout=600)
+        if rcO != 0:
+            fail.append("多段线偏移单 rc={0}".format(rcO))
+        else:
+            re14 = os.path.join(GATE_DIR, "g9re-offpoly.json")
+            rcP, _ = run([CLI, out14, "--json", re14], timeout=600)
+            d14 = load_json(re14) if rcP == 0 else None
+            if d14 is None:
+                fail.append("多段线偏移回读 rc={0}".format(rcP))
+            else:
+                oc14 = (load_json(rep14) or {}).get("outcomes") or []
+                if (len(oc14) != 2
+                        or any(o.get("status") != "Applied" for o in oc14)):
+                    fail.append("多段线偏移单未两枚 Applied（{0}）".format(
+                        [o.get("status") for o in oc14]))
+                ents14 = d14.get("entities") or []
+                by14 = {e.get("handle"): e for e in ents14}
+                for h0, pts0 in ((plm.get("handle"), mp), (pla.get("handle"), ap)):
+                    got = by14.get(h0)
+                    gp = [(p[0], p[1]) for p in (got or {}).get("points") or []]
+                    if len(gp) != len(pts0) or any(
+                            not near(a[0], b[0]) or not near(a[1], b[1])
+                            for a, b in zip(gp, pts0)):
+                        fail.append("多段线偏移动了源枚 {0}".format(h0))
+                src_h3 = {e.get("handle") for e in src_ents}
+                new14 = [e for e in ents14 if e.get("handle") not in src_h3]
+                if len(new14) != 2:
+                    fail.append("多段线偏移新增 {0} 枚（应为 2）".format(len(new14)))
+                pool14 = list(new14)
+                # 矩形副本：四边同步外扩 5 —— 用包围盒极值断言，不依赖实现细节
+                hit = next((e for e in pool14
+                            if (e.get("kind") or "") == "LwPolyline" and e.get("closed")
+                            and len(e.get("points") or []) == len(mp)), None)
+                if hit is None:
+                    fail.append("多段线偏移缺矩形副本")
+                else:
+                    pool14.remove(hit)
+                    hp = [(p[0], p[1]) for p in hit["points"]]
+                    if (not near(min(p[0] for p in hp), mxmin - 5.0)
+                            or not near(max(p[0] for p in hp), mxmax + 5.0)
+                            or not near(min(p[1] for p in hp), mymin - 5.0)
+                            or not near(max(p[1] for p in hp), mymax + 5.0)):
+                        fail.append("矩形偏移副本包围盒不合（{0}）".format(
+                            (min(p[0] for p in hp), max(p[0] for p in hp),
+                             min(p[1] for p in hp), max(p[1] for p in hp))))
+                # 含弧副本：同心改半径，凸度原样
+                hit = next((e for e in pool14
+                            if (e.get("kind") or "") == "LwPolyline" and e.get("closed")
+                            and len(e.get("points") or []) == len(ap)), None)
+                if hit is None:
+                    fail.append("多段线偏移缺含弧副本")
+                else:
+                    pool14.remove(hit)
+                    hp = [(p[0], p[1]) for p in hit["points"]]
+                    for p in hp:
+                        if not near(math.hypot(p[0] - acx, p[1] - acy), awant):
+                            fail.append("含弧副本顶点不在新半径 {0:.6f} 上（{1}）".format(
+                                awant, p))
+                    hb = [b for b in (hit.get("bulges") or []) if abs(b) > 1e-12]
+                    sb = [b for b in (pla.get("bulges") or []) if abs(b) > 1e-12]
+                    if len(hb) != len(sb) or any(not near(a, b) for a, b in zip(hb, sb)):
+                        fail.append("含弧副本凸度未照抄（{0} vs {1}）".format(hb, sb))
+                if pool14:
+                    fail.append("多段线偏移有 {0} 枚副本未对上".format(len(pool14)))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
@@ -1318,6 +1415,7 @@ def gate_g9():
                           "/arrayRectEntity 矩形阵列（rows×cols-1 枚副本逐格对位）"
                           "/arrayPolarEntity 环形阵列（副本绕基点旋转，凸度与常数宽随角照抄）"
                           "/offsetEntity 过点偏移复制（直线沿法向平移、圆/弧同心改半径、源不动）"
+                          "/offsetEntity 多段线（闭合矩形整圈外扩、含弧段同心改半径且凸度照抄）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 
