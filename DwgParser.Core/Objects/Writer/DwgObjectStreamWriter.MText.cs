@@ -1,12 +1,23 @@
+// AI生成
 using DwgParser.Core.IO;
 
 namespace DwgParser.Core.Objects;
 
 public static partial class DwgObjectStreamWriter
 {
-    private static void WriteMText(BitWriter w, DwgObjectRecord rec, byte[] src, Target t)
+    /// <summary>
+    /// 重编码 MTEXT 整段 body。insOverride 非空时只换插入点的 X/Y（setMTextInsert 用），
+    /// 其余前缀字段、尾段与字符串流的取法一律不变——这也是跨版本重编码一直在走的口径。
+    /// </summary>
+    private static void WriteMText(BitWriter w, DwgObjectRecord rec, byte[] src, Target t,
+        (double X, double Y)? insOverride = null)
     {
         var (ix, iy, iz) = rec.MTextInsPt;
+        if (insOverride is { } ov)
+        {
+            ix = ov.X;
+            iy = ov.Y;
+        }
         w.WriteBD(ix); w.WriteBD(iy); w.WriteBD(iz);
         var (ex, ey, ez) = rec.MTextExtrusion;
         w.WriteBD(ex); w.WriteBD(ey); w.WriteBD(ez);

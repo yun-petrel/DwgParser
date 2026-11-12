@@ -1267,6 +1267,52 @@ Ok(mv1 == 1 && mv2 == 7, "多选撤销：逐实体写回各自旧值，不是统
 mUnit.RestoreTexts(undo: false);
 Ok(mv1 == 3 && mv2 == 3, "多选重做：逐实体写回新值");
 
+// 写回编辑登记（setMTextInsert）：登记/领用/覆盖/复位四态语义，锁定「算子只认句柄」的契约
+{
+    var mtiOp = new DwgParser.Core.Format.SetMTextInsertOp(0x84D1, 7.5, -3.25);
+    Ok(mtiOp.Target == 0x84D1, "setMTextInsert：句柄登记为 Target（写侧据此定位该枚）");
+    Ok(mtiOp.X == 7.5 && mtiOp.Y == -3.25, "setMTextInsert：X/Y 原样带入（不归一、不取整）");
+
+    DwgParser.Core.Objects.WriteSideEdits.Reset();
+    Ok(!DwgParser.Core.Objects.WriteSideEdits.HasMTextInsertEdits, "MTEXT 插点登记：复位后为空");
+
+    var mtiEdit = new DwgParser.Core.Objects.WriteSideEdits.MTextInsertEdit(7.5, -3.25);
+    Ok(mtiEdit.Equals(new DwgParser.Core.Objects.WriteSideEdits.MTextInsertEdit(7.5, -3.25)),
+        "MTEXT 插点记录是值语义（同参两枚相等）");
+    Ok(!mtiEdit.Equals(new DwgParser.Core.Objects.WriteSideEdits.MTextInsertEdit(7.5, -3.2500001)),
+        "MTEXT 插点记录逐位比较（差 1e-7 即不等）");
+
+    DwgParser.Core.Objects.WriteSideEdits.MarkMTextInsertEdited(0x84D1, mtiEdit);
+    Ok(DwgParser.Core.Objects.WriteSideEdits.HasMTextInsertEdits, "MTEXT 插点登记：登记后有待办");
+    var gotMti = DwgParser.Core.Objects.WriteSideEdits.MTextInsertEditFor(0x84D1);
+    Ok(gotMti is { } g0 && g0.X == 7.5 && g0.Y == -3.25, "MTEXT 插点登记：按句柄取回同值");
+
+    var pendMti = new List<ulong>(DwgParser.Core.Objects.WriteSideEdits.UnappliedMTextInsertEdits);
+    Ok(pendMti.Count == 1 && pendMti[0] == 0x84D1, "MTEXT 插点登记：未领用集合含该句柄且只一枚");
+
+    DwgParser.Core.Objects.WriteSideEdits.MarkMTextInsertEdited(0x84D1,
+        new DwgParser.Core.Objects.WriteSideEdits.MTextInsertEdit(1.0, 2.0));
+    var gotMti2 = DwgParser.Core.Objects.WriteSideEdits.MTextInsertEditFor(0x84D1);
+    Ok(gotMti2 is { } g1 && g1.X == 1.0 && g1.Y == 2.0
+        && DwgParser.Core.Objects.WriteSideEdits.UnappliedMTextInsertEdits.Count == 1,
+        "MTEXT 插点登记：同句柄再登记即覆盖（不叠两枚）");
+
+    DwgParser.Core.Objects.WriteSideEdits.MarkMTextInsertEdited(0x84D2,
+        new DwgParser.Core.Objects.WriteSideEdits.MTextInsertEdit(-9.0, 4.5));
+    Ok(DwgParser.Core.Objects.WriteSideEdits.UnappliedMTextInsertEdits.Count == 2,
+        "MTEXT 插点登记：不同句柄各记一枚");
+
+    DwgParser.Core.Objects.WriteSideEdits.ConsumeMTextInsertEdit(0x84D1);
+    Ok(DwgParser.Core.Objects.WriteSideEdits.MTextInsertEditFor(0x84D1) is null
+        && DwgParser.Core.Objects.WriteSideEdits.MTextInsertEditFor(0x84D2) is not null,
+        "MTEXT 插点登记：领用只摘该枚，另一枚仍在");
+
+    DwgParser.Core.Objects.WriteSideEdits.Reset();
+    Ok(DwgParser.Core.Objects.WriteSideEdits.MTextInsertEditFor(0x84D2) is null
+        && !DwgParser.Core.Objects.WriteSideEdits.HasMTextInsertEdits,
+        "MTEXT 插点登记：整体复位清空（不把残留编辑带进下一张图）");
+}
+
 Console.WriteLine($"----\n{_total - _fail}/{_total} PASS");
 if (args.Length >= 2 && args[0] == "pick")
 {

@@ -126,3 +126,12 @@ public sealed record AddCircleOp(double Cx, double Cy, double Radius,
 /// <summary>新增一段圆弧：圆心 + 半径 + 起止角（**度**；入口按度收，落盘转弧度）。</summary>
 public sealed record AddArcOp(double Cx, double Cy, double Radius, double StartDeg, double EndDeg,
     string? Layer) : EditOp((ulong?)null);
+
+/// <summary>
+/// 改一枚既有 MTEXT 的插入点（世界系 X/Y；Z 沿用原值，不另开口子）。
+/// 与四族几何替换的区别：MTEXT 的 body 是「几何前缀 + 尾段 + 字符串流」三段，
+/// 前缀里那三枚 BD 才是插入点，尾段与正文各有其位——所以走整段 body 重编码的另一支，
+/// 只换前缀插入点、正文与尾段由写侧原路搬运/重写（见 DwgObjectStreamWriter.MText）。
+/// 只动插入点：字高、附着点、行距、背景填充、旋转方向一律原样。
+/// </summary>
+public sealed record SetMTextInsertOp(ulong Handle, double X, double Y) : EditOp(Handle);

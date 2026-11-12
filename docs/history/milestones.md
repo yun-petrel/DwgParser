@@ -1386,3 +1386,70 @@ G9 腿 2m 与既有 2a–2l 同跑通过；G7 643/643、G12 647/647、G8 坏挂 
   临时补上语义含混的象限夹点而无人察觉。
 - 至此前端纯几何层仅剩 `EntityJoin` 的非直线族分支（含弧段 JOIN）零断言；该分支当前明确拒绝
   含弧段，先补断言价值低于写回侧未覆盖项，下一轮转向写回。
+
+---
+
+## 写回 MTEXT 插入点（setMTextInsert，2026-11-12）
+
+**需求**：写回侧此前能改「既有实体的几何段」，但白名单把「含字符串流的对象」整类挡住
+（`CanReencodeGeometry` 要求 `rec.StringFields.Count == 0`）。MTEXT 必有正文串，于是它的
+插入点一直没有改写通路——用户在图上挪一段多行文字，CLI 里无算子可用。本轮补上这一档。
+
+**实现**（六处，均为旁路新增，不动既有四族通路）：
+
+1. `DwgEditOps.cs`：新增 `SetMTextInsertOp(ulong Handle, double X, double Y)`，只收 X/Y，
+   Z 不开第二道口子（由写侧从源记录原样带走，避免与 OCS 口径打架）。
+2. `WriteSideEdits.cs`：新增 `MTextInsertEdit(X, Y)` 与独立字典 `MTextInsertEdits`，
+   访问器四件（Mark / For / Consume / Unapplied）；`HasPendingChanges` 与 `Reset()` 同步纳入。
+   与 `GeometryEdit` **分开存**，因为两者放行闸不同（一个有串流禁令、一个恰好必须有串流）。
+3. `DwgObjectStreamWriter.MText.cs`：`WriteMText` 增加可选参 `(double X, double Y)? insOverride`，
+   非空时只覆盖前缀里那两枚插入点 BD —— 其余前缀字段、尾段复制、字符串流重写**一行不改**，
+   仍走同一条 writer，不存在第二套 MTEXT 几何描述。
+4. `DwgObjectStreamWriter.GeometryEdit.cs`：新增 `CanReencodeMTextInsert`，四个条件全须满足：
+   `CanReencodeEntity`（已完整解码）、`LogicalType == TypeMText`、`HasMTextPrefix`（几何前缀已捕获）、
+   `MTextTailBitLen > 0`（尾段已捕获）、`StringFields.Count == 1`（串捕获恰为正文一枚）。
+5. `DwgObjectStreamWriter.WriteObject.cs`：`reencode` 判定加第三支
+   （`geomEdit → CanReencodeGeometry`／`mtextInsEdit → CanReencodeMTextInsert`／否则跨版本判定），
+   即同版本也放行——这是 MTEXT 插点唯一能落到帧上的通路。
+6. `DwgObjectStreamWriter.WriteObject.Reencode.cs`：在几何替换之后、跨版本 MTEXT 分支之前插入
+   「命中即 `WriteMText(body, rec, src, t, (x, y))` 并 `ConsumeMTextInsertEdit` 后 return」。
+
+编辑器侧（`DwgEditor.cs`）：`GuardMTextInsert` 只查有限值；`RegisterSetMTextInsert` 逐条查
+「存活 / 是 MTEXT / 有对应记录 / 段位三齐 / ExtrusionZ==1 / 与原点不同」，任一不过即拒并写明原因；
+登记成功则把 `(X, Y, 原字高)` 写入 `expectedGeom`——字高按原值登记，正好锁住「整段重编码没把字高
+顺手改坏」。`Name()` 补 `setMTextInsert`，`Verify` 白名单补同名，`unclaimed` 集合并入
+`UnappliedMTextInsertEdits`（写侧没领用就算未领用，产物不交）。
+
+CLI 侧：`--ops` 解析 `setMTextInsert`（缺 handle 报错）、未知算子清单与 `--help` 算子表同步。
+
+**取舍**：
+
+- 只接 X/Y、Z 沿用源值：MTEXT 插入点 Z 与拉伸方向是一对，开放 Z 就得同时处理 OCS 朝向，
+  而本轮整段重编码仍按世界系口径写；宁可不开口，也不要一个会悄悄改朝向的算子。
+- 段位三齐才放行，缺一即拒：`MTextTailStartBit` / `StringFields[0]` 是重编码的两个锚，
+  任一缺失时写侧只能猜段位，猜错就是把正文写花。拒绝比「看起来成功」便宜得多。
+- `StringFields.Count == 1` 是硬条件而非 `>= 1`：MTEXT 的正文字段在读侧只捕获一枚；
+  若将来出现两枚（如附加字段），说明捕获口径变了，那时必须先复核读写成对，不能默认沿用。
+- 与变换/改参算子共用 `MixGuard`：同一句柄既改插点又做旋转/缩放/改半径，语义上会互相覆盖
+  （变换类走几何段替换，插点走整段重编码），本轮一律拒，不猜谁的意志优先。
+- 未接 `expectedGeom` 之外的「旋转角」校验：MTEXT 的旋转来自 xAxisDir，本轮不动它；
+  若有人从 xAxisDir 反推验证会与源位序纠缠，留到真正需要改旋转时再设计。
+
+**实证**（kindee AC1024，MText h=84D1，正文 292 字符，字高 4，原点 (-52.38014078411754, 9.491651690649292)）：
+
+- 正例：`setMTextInsert` 到 (-50, 12.5) → rc=0，`[Applied] h=84d1`，产物 103,136 字节，
+  实体 347→347、对象 788→788、walkErrors 0；回读 start `[-50, 12.5]`（Δ=0.000000000）、
+  height 仍是 4、正文 292 字符逐字不变；rotation/extrusionZ/widthFactor/layerHandle/owner/color 全等；
+  其余 346 枚 start 与 text 逐枚比对无一变动。
+- 负例 4 枚，全拒：非 MTEXT（Line）→「只接 MTEXT（该枚是 Line）」；同点 →「图纸无变化，不落盘」；
+  JSON 数字字面量 1e999（→ PositiveInfinity）→「插入点须为有限值」；不存在句柄 → 拒。
+
+**验证**：
+
+- `tools/build.ps1` 0 警告 0 错误（12.21s）。
+- tests **790/790 PASS**（新增 12 项：算子 Target 与 X/Y 保真、记录值语义与逐位比较、
+  登记后按句柄取回、未领用集合只一枚、同句柄再登记即覆盖、不同句柄各记一枚、
+  领用只摘该枚、复位清空）。
+- `--gate all` **12/12 PASS**（62.5s；G7 790/790、G12 794/794、G8 坏挂 0 项、G11 哈希=基线），
+  G9 新增腿 2n（真实写回 + 回读对位 + 正文/字高/他枚逐位不动），G9 PASS 描述同步补该腿。
+- 自证脚本 `out/gate/tmp_mti_verify.py`（正例 + 4 负例）输出 `ALL PASS`。

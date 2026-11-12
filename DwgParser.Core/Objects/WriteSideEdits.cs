@@ -22,7 +22,7 @@ internal static class WriteSideEdits
     public static bool HasPendingChanges
         => ObjectStreamEdited || OracleFrameBypass.HasPendingDrops
            || DroppedHandles.Count > 0 || AttributeEdits.Count > 0
-           || GeometryEdits.Count > 0;
+           || GeometryEdits.Count > 0 || MTextInsertEdits.Count > 0;
 
     /// <summary>
     /// 既有实体的几何段整段替换登记：写侧在重编码 body 时用它取代源几何搬运，
@@ -47,6 +47,27 @@ internal static class WriteSideEdits
     public static IReadOnlyCollection<ulong> UnappliedGeometryEdits => GeometryEdits.Keys;
 
     public static void ClearGeometryEdits() => GeometryEdits.Clear();
+
+    /// <summary>
+    /// 既有 MTEXT 的插入点改写登记（setMTextInsert 用）。与 <see cref="GeometryEdit"/> 分开：
+    /// 几何段替换通路按「无字符串流」闸拒绝，而 MTEXT 必有正文串，只能走 body 整段重编码那一支；
+    /// 这里只存新插入点的 X/Y，Z 由写侧从源记录原样带走。
+    /// </summary>
+    public sealed record MTextInsertEdit(double X, double Y);
+
+    private static readonly Dictionary<ulong, MTextInsertEdit> MTextInsertEdits = new();
+
+    public static bool HasMTextInsertEdits => MTextInsertEdits.Count > 0;
+
+    public static void MarkMTextInsertEdited(ulong handle, MTextInsertEdit edit)
+        => MTextInsertEdits[handle] = edit;
+
+    public static MTextInsertEdit? MTextInsertEditFor(ulong handle)
+        => MTextInsertEdits.TryGetValue(handle, out var e) ? e : null;
+
+    public static void ConsumeMTextInsertEdit(ulong handle) => MTextInsertEdits.Remove(handle);
+
+    public static IReadOnlyCollection<ulong> UnappliedMTextInsertEdits => MTextInsertEdits.Keys;
 
 
     public sealed record StringFieldEdit(int FieldIndex, string Value);
@@ -86,6 +107,7 @@ internal static class WriteSideEdits
         EditedWalk = null;
         AttributeEdits.Clear();
         GeometryEdits.Clear();
+        MTextInsertEdits.Clear();
         DroppedHandles.Clear();
     }
 }

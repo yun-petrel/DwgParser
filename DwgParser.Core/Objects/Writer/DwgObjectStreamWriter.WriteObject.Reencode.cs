@@ -25,6 +25,15 @@ public static partial class DwgObjectStreamWriter
         // 既有实体几何段整段替换（moveEntity）：命中即写完几何并跳过源搬运，
         // 后续段（字符串流→句柄流）仍由外层按原路处理，故帧内其它位不受影响。
         if (TryWriteReplacedGeometry(body, rec)) return;
+        // MTEXT 插入点改写（setMTextInsert）：整段重编码 body、只换前缀里那两枚插入点 BD，
+        // 与下面跨版本重编码共用同一个 writer——不引入第二套 MTEXT 几何描述。
+        if (rec.LogicalType == TypeMText && rec.HasMTextPrefix && rec.MTextTailBitLen > 0
+            && WriteSideEdits.MTextInsertEditFor(rec.Handle) is { } mti)
+        {
+            WriteMText(body, rec, src, t, (mti.X, mti.Y));
+            WriteSideEdits.ConsumeMTextInsertEdit(rec.Handle);
+            return;
+        }
         if (!t.R2000 && !rec.SourceVersion.IsR2004Plus() && rec.LogicalType == TypeHatch)
             WriteHatchGradientIfUpgrade(body, rec, t);
         if (rec.LogicalType == TypeMText && rec.HasMTextPrefix && rec.MTextTailBitLen > 0

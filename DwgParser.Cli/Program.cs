@@ -45,7 +45,7 @@ public static partial class Program
             Console.WriteLine("  --ops <操作单.json>  批量改写并另存；必配 --output 与 --report");
             Console.WriteLine("                       算子：setText / setAttrib / delete / addMText / addPolyline / addLine / addCircle / addArc");
             Console.WriteLine("                             moveEntity(平移) / setRadius(改半径) / setEndpoint(改单端点)");
-            Console.WriteLine("                             movePolylineVertex(改多段线顶点) / removePolylineVertex(删多段线顶点)");
+            Console.WriteLine("                             setMTextInsert(改 MTEXT 插入点) / movePolylineVertex(改多段线顶点) / removePolylineVertex(删多段线顶点)");
             Console.WriteLine("                             rotateEntity(绕基点旋转)");
             Console.WriteLine("                             scaleEntity(绕基点等比缩放)");
             Console.WriteLine("                             mirrorEntity(关于过基点某方位角的直线镜像)");

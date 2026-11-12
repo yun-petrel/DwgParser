@@ -53,10 +53,14 @@ public static partial class DwgObjectStreamWriter
 
         // 几何段替换（moveEntity）须重编码该枚 body：同版本也放行，
         // 但只限已实证的三族（Line/Circle/Arc 且无字符串流），见 CanReencodeGeometry。
+        // MTEXT 插入点改写同理：同版本也放行，但走另一支（MTEXT 必有正文串），见 CanReencodeMTextInsert。
         bool geomEdit = WriteSideEdits.GeometryEditFor(rec.Handle) is not null;
+        bool mtextInsEdit = WriteSideEdits.MTextInsertEditFor(rec.Handle) is not null;
         bool reencode = geomEdit
             ? CanReencodeGeometry(rec)
-            : !SameObjectFrameFormat(rec.SourceVersion, t.Version) && CanReencode(rec, t.Version);
+            : mtextInsEdit
+                ? CanReencodeMTextInsert(rec)
+                : !SameObjectFrameFormat(rec.SourceVersion, t.Version) && CanReencode(rec, t.Version);
 
         BitWriter? mlsHandles = null;
         bool ac1015StrCapped = false;

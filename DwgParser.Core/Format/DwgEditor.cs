@@ -167,6 +167,13 @@ public static partial class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "offsetEntity", ofs.Handle, st, why);
                         break;
+                    case SetMTextInsertOp mti:
+                        why = GuardMTextInsert(mti) ?? MixGuard(mti.Handle, false, xform, paramEdited)
+                              ?? RegisterSetMTextInsert(walk, mti, expectedGeom);
+                        if (why is null) paramEdited.Add(mti.Handle);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "setMTextInsert", mti.Handle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -201,6 +208,9 @@ public static partial class DwgEditor
             var rw = DwgConverter.Load(tmpPath).GetObjects();
             bool ok = rw.Errors <= walk.Errors;
             var unclaimed = new HashSet<ulong>(WriteSideEdits.UnappliedAttributeEdits);
+            // MTEXT 插入点改写若没被写侧领用（段位不全 / 重编码闸未放行），同样算「未领用」：
+            // 这一档不交出「看起来改成功了」的产物。
+            foreach (var h in WriteSideEdits.UnappliedMTextInsertEdits) unclaimed.Add(h);
 
             var verified = new List<OpOutcome>(outcomes.Count);
             foreach (var o in outcomes)
@@ -276,6 +286,7 @@ public static partial class DwgEditor
         ArrayRectEntityOp _ => "arrayRectEntity",
         ArrayPolarEntityOp _ => "arrayPolarEntity",
         OffsetEntityOp _ => "offsetEntity",
+        SetMTextInsertOp _ => "setMTextInsert",
         _ => op.GetType().Name,
     };
 
@@ -485,6 +496,45 @@ public static partial class DwgEditor
     /// <summary>
     /// 改既有 Circle / Arc 的半径：圆心、厚度、起止角原样，只换半径。
     /// </summary>
+    /// <summary>
+    /// setMTextInsert 的前置闸：插入点须有限值。其余判据依赖图/记录，放在 Register 里。
+    /// </summary>
+    private static string? GuardMTextInsert(SetMTextInsertOp op)
+        => double.IsFinite(op.X) && double.IsFinite(op.Y)
+            ? null
+            : "射程外：setMTextInsert 的插入点须为有限值。";
+
+    /// <summary>
+    /// 登记一枚 MTEXT 的插入点改写。登记前把「段位是否齐」查实：几何前缀、尾段、串捕获
+    /// 三者缺一，整段重编码就没有确定的读写成对口径，宁可拒掉也不赌。
+    /// </summary>
+    private static string? RegisterSetMTextInsert(DwgObjectReader.WalkResult walk,
+        SetMTextInsertOp op, Dictionary<ulong, (double X, double Y, double H)> expectedGeom)
+    {
+        var e = walk.Entities.Find(x => x.Handle == op.Handle && !x.IsErased);
+        if (e is null) return $"射程外：h={op.Handle:X} 不是本图里的存活实体。";
+        if (e.Kind != DwgEntityType.MText)
+            return $"射程外：setMTextInsert 只接 MTEXT（该枚是 {e.Kind}）。";
+        var rec = walk.Records.Find(r => r.Handle == op.Handle);
+        if (rec is null)
+            return $"射程外：h={op.Handle:X} 在对象流里没有对应记录（写侧无重编码面）。";
+        if (!rec.HasMTextPrefix || rec.MTextTailBitLen <= 0 || rec.StringFields.Count != 1)
+            return $"射程外：h={op.Handle:X} 的 MTEXT 段位未完整捕获"
+                   + $"（前缀 {rec.HasMTextPrefix} / 尾段 {rec.MTextTailBitLen} 位 / 串 {rec.StringFields.Count} 枚），"
+                   + "整段重编码无确定口径，未改。";
+        if (Math.Abs(e.ExtrusionZ - 1.0) > 1e-9)
+            return "射程外：该枚的拉伸方向 Z 非 1（OCS 非默认），几何重编码只按世界系口径写，会改朝向。";
+        var (ix, iy, _) = rec.MTextInsPt;
+        if (Math.Abs(ix - op.X) <= 1e-12 && Math.Abs(iy - op.Y) <= 1e-12)
+            return "射程外：新插入点与原插入点相同，图纸无变化，不落盘。";
+
+        WriteSideEdits.MarkMTextInsertEdited(op.Handle,
+            new WriteSideEdits.MTextInsertEdit(op.X, op.Y));
+        // 字高登记为原值：重编码整段 body，字高本不该变，登记它正好锁住「没被顺手改坏」。
+        expectedGeom[op.Handle] = (op.X, op.Y, e.Height);
+        return null;
+    }
+
     private static string? RegisterSetRadius(DwgObjectReader.WalkResult walk, SetRadiusOp op,
         Dictionary<ulong, ShapeExpect> expected)
     {
@@ -584,7 +634,8 @@ public static partial class DwgEditor
                 : null;
         if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"
             or "moveEntity" or "setRadius" or "setEndpoint" or "movePolylineVertex"
-            or "removePolylineVertex" or "rotateEntity" or "scaleEntity" or "mirrorEntity"))
+            or "removePolylineVertex" or "rotateEntity" or "scaleEntity" or "mirrorEntity"
+            or "setMTextInsert"))
             return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);

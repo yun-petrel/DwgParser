@@ -223,6 +223,14 @@ public static partial class Program
                         }
                         ops.Add(new MoveEntityOp(handle, Num(j, "dx"), Num(j, "dy")));
                         break;
+                    case "setMTextInsert":
+                        if (hs is null)
+                        {
+                            err = $"#{i} setMTextInsert 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new SetMTextInsertOp(handle, Num(j, "x"), Num(j, "y")));
+                        break;
                     case "setRadius":
                         if (hs is null)
                         {
@@ -331,7 +339,7 @@ public static partial class Program
                         ops.Add(new OffsetEntityOp(handle, Num(j, "tx"), Num(j, "ty")));
                         break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity/copyEntity/arrayRectEntity/arrayPolarEntity）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/setMTextInsert/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity/copyEntity/arrayRectEntity/arrayPolarEntity/offsetEntity）。";
                         return false;
                 }
                 i++;

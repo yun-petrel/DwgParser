@@ -50,4 +50,13 @@ public static partial class DwgObjectStreamWriter
     private static bool CanReencodeGeometry(DwgObjectRecord rec)
         => rec.CanReencodeEntity && rec.StringFields.Count == 0
            && rec.LogicalType is TypeLine or TypeCircleCode or TypeArcCode or TypeLwPolylineCode;
+
+    /// <summary>
+    /// MTEXT 插入点改写的放行条件：已完整解码、类型确为 MTEXT、几何前缀与尾段都已捕获、
+    /// 串捕获恰一枚（正文）。这四样齐了，整段 body 才有确定的读写成对口径；
+    /// 缺任何一条都退回去走原字节搬运（宁可不落盘，也不赌段位）。
+    /// </summary>
+    private static bool CanReencodeMTextInsert(DwgObjectRecord rec)
+        => rec.CanReencodeEntity && rec.LogicalType == TypeMText && rec.HasMTextPrefix
+           && rec.MTextTailBitLen > 0 && rec.StringFields.Count == 1;
 }

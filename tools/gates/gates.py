@@ -1400,6 +1400,67 @@ def gate_g9():
                 if pool14:
                     fail.append("多段线偏移有 {0} 枚副本未对上".format(len(pool14)))
 
+    # 腿 2n: setMTextInsert（MTEXT 插入点改写：只换几何前缀里的插点，正文/字高/其余实体不动）
+    mt = next((e for e in src_ents
+               if (e.get("kind") or "") == "MText" and not e.get("isErased")
+               and (e.get("text") or "") and len(e.get("start") or []) >= 2), None)
+    if mt is None:
+        fail.append("kindee 缺 MTEXT 插入点腿候选")
+    else:
+        mx0, my0 = mt["start"][0], mt["start"][1]
+        mx1, my1 = mx0 + 7.5, my0 - 3.25
+        ops15 = os.path.join(GATE_DIR, "g9ops15.json")
+        _wjson(ops15, {"ops": [{"op": "setMTextInsert", "handle": mt.get("handle"),
+                                "x": mx1, "y": my1}]})
+        out15 = os.path.join(GATE_DIR, "g9out-mtins.dwg")
+        rep15 = os.path.join(GATE_DIR, "g9rep-mtins.json")
+        rcM, _ = run([CLI, src2, "--ops", ops15, "--output", out15,
+                      "--report", rep15], timeout=600)
+        if rcM != 0:
+            fail.append("MTEXT 插入点单 rc={0}".format(rcM))
+        else:
+            re15 = os.path.join(GATE_DIR, "g9re-mtins.json")
+            rcQ, _ = run([CLI, out15, "--json", re15], timeout=600)
+            d15 = load_json(re15) if rcQ == 0 else None
+            if d15 is None:
+                fail.append("MTEXT 插入点回读 rc={0}".format(rcQ))
+            else:
+                oc15 = (load_json(rep15) or {}).get("outcomes") or []
+                if len(oc15) != 1 or oc15[0].get("status") != "Applied":
+                    fail.append("MTEXT 插入点单未 Applied（{0}）".format(
+                        [o.get("status") for o in oc15]))
+                e15 = d15.get("entities") or []
+                by15 = {e.get("handle"): e for e in e15}
+                got15 = by15.get(mt.get("handle"))
+                if got15 is None:
+                    fail.append("MTEXT 插入点回读缺该枚 {0}".format(mt.get("handle")))
+                else:
+                    gx, gy = (got15.get("start") or [0, 0])[:2]
+                    if not near(gx, mx1) or not near(gy, my1):
+                        fail.append("MTEXT 插入点未落到给定值（({0},{1}) vs ({2},{3})）"
+                                    .format(gx, gy, mx1, my1))
+                    if got15.get("text") != (mt.get("text") or ""):
+                        fail.append("MTEXT 正文被改（长度 {0} → {1}）".format(
+                            len(mt.get("text") or ""), len(got15.get("text") or "")))
+                    if not near(got15.get("height") or 0.0, mt.get("height") or 0.0):
+                        fail.append("MTEXT 字高被改（{0} → {1}）".format(
+                            mt.get("height"), got15.get("height")))
+                if len(e15) != len(src_ents):
+                    fail.append("MTEXT 插入点单实体数变了（{0}→{1}）".format(
+                        len(src_ents), len(e15)))
+                for e0 in src_ents:
+                    h0 = e0.get("handle")
+                    if h0 == mt.get("handle"):
+                        continue
+                    o0 = by15.get(h0)
+                    if o0 is None:
+                        fail.append("MTEXT 插入点单丢了实体 {0}".format(h0))
+                        break
+                    if (o0.get("start") != e0.get("start")
+                            or o0.get("text") != e0.get("text")):
+                        fail.append("MTEXT 插入点单牵动了他枚 {0}".format(h0))
+                        break
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
@@ -1416,6 +1477,7 @@ def gate_g9():
                           "/arrayPolarEntity 环形阵列（副本绕基点旋转，凸度与常数宽随角照抄）"
                           "/offsetEntity 过点偏移复制（直线沿法向平移、圆/弧同心改半径、源不动）"
                           "/offsetEntity 多段线（闭合矩形整圈外扩、含弧段同心改半径且凸度照抄）"
+                          "/setMTextInsert 改 MTEXT 插入点（正文/字高/他枚逐位不动）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 
