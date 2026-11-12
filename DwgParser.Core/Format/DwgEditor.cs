@@ -23,6 +23,10 @@ public static partial class DwgEditor
         var expectedGeom = new Dictionary<ulong, (double X, double Y, double H)>();
         var expectedPoly = new Dictionary<ulong, PolyExpect>();
         var expectedShape = new Dictionary<ulong, ShapeExpect>();
+        // 几何变换按句柄累积仿射：同单内「先挪再转」这类序列按顺序叠乘，最后只写一次几何段。
+        var xform = new Dictionary<ulong, Affine>();
+        // 改参类算子（setRadius/setEndpoint/movePolylineVertex）碰过的句柄：与变换混用一律拒。
+        var paramEdited = new HashSet<ulong>();
         DwgVersion tgt = target ?? file.Version;
         try
         {
@@ -78,22 +82,30 @@ public static partial class DwgEditor
                         Add(outcomes, i, "addArc", newArcHandle, st, why);
                         break;
                     case MoveEntityOp mv:
-                        why = RegisterMoveEntity(walk, mv, expectedShape, expectedPoly);
+                        why = GuardMove(mv) ?? MixGuard(mv.Handle, true, xform, paramEdited)
+                              ?? ApplyGeomXform(walk, mv.Handle, Affine.Translate(mv.Dx, mv.Dy),
+                                  xform, expectedShape, expectedPoly);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "moveEntity", mv.Handle, st, why);
                         break;
                     case SetRadiusOp sr:
-                        why = RegisterSetRadius(walk, sr, expectedShape);
+                        why = MixGuard(sr.Handle, false, xform, paramEdited)
+                              ?? RegisterSetRadius(walk, sr, expectedShape);
+                        if (why is null) paramEdited.Add(sr.Handle);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "setRadius", sr.Handle, st, why);
                         break;
                     case SetEndpointOp se:
-                        why = RegisterSetEndpoint(walk, se, expectedShape);
+                        why = MixGuard(se.Handle, false, xform, paramEdited)
+                              ?? RegisterSetEndpoint(walk, se, expectedShape);
+                        if (why is null) paramEdited.Add(se.Handle);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "setEndpoint", se.Handle, st, why);
                         break;
                     case MovePolylineVertexOp mvp:
-                        why = RegisterMovePolylineVertex(walk, mvp, expectedPoly);
+                        why = MixGuard(mvp.Handle, false, xform, paramEdited)
+                              ?? RegisterMovePolylineVertex(walk, mvp, expectedPoly);
+                        if (why is null) paramEdited.Add(mvp.Handle);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "movePolylineVertex", mvp.Handle, st, why);
                         break;
@@ -103,17 +115,30 @@ public static partial class DwgEditor
                         Add(outcomes, i, "removePolylineVertex", rvp.Handle, st, why);
                         break;
                     case RotateEntityOp rt:
-                        why = RegisterRotateEntity(walk, rt, expectedShape, expectedPoly);
+                        why = GuardRotate(rt) ?? MixGuard(rt.Handle, true, xform, paramEdited)
+                              ?? ApplyGeomXform(walk, rt.Handle,
+                                  Affine.Rotate(rt.BaseX, rt.BaseY,
+                                      Math.Cos(rt.AngleDeg * Math.PI / 180.0),
+                                      Math.Sin(rt.AngleDeg * Math.PI / 180.0)),
+                                  xform, expectedShape, expectedPoly);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "rotateEntity", rt.Handle, st, why);
                         break;
                     case ScaleEntityOp sc:
-                        why = RegisterScaleEntity(walk, sc, expectedShape, expectedPoly);
+                        why = GuardScale(sc) ?? MixGuard(sc.Handle, true, xform, paramEdited)
+                              ?? ApplyGeomXform(walk, sc.Handle,
+                                  Affine.Scale(sc.BaseX, sc.BaseY, sc.K),
+                                  xform, expectedShape, expectedPoly);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "scaleEntity", sc.Handle, st, why);
                         break;
                     case MirrorEntityOp mi:
-                        why = RegisterMirrorEntity(walk, mi, expectedShape, expectedPoly);
+                        why = GuardMirror(mi) ?? MixGuard(mi.Handle, true, xform, paramEdited)
+                              ?? ApplyGeomXform(walk, mi.Handle,
+                                  Affine.Mirror(mi.BaseX, mi.BaseY,
+                                      Math.Cos(2.0 * mi.AxisAngleDeg * Math.PI / 180.0),
+                                      Math.Sin(2.0 * mi.AxisAngleDeg * Math.PI / 180.0)),
+                                  xform, expectedShape, expectedPoly);
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "mirrorEntity", mi.Handle, st, why);
                         break;
@@ -426,90 +451,6 @@ public static partial class DwgEditor
             return "射程外：R2000 宿主块头链首那枚引用装不下新句柄（同宽改写落空，不交出一枚无人认领的帧）。";
         expected[newHandle] = new ShapeExpect(DwgEntityType.Arc, a.Cx, a.Cy, a.Radius);
         return null;
-    }
-
-
-    /// <summary>
-    /// 平移一枚既有实体：只改几何（Line 两端点 / Circle 圆心 / Arc 圆心），
-    /// 图层、颜色、厚度、起止角等其它字段原样保留（写侧只替换几何段）。
-    /// </summary>
-    private static string? RegisterMoveEntity(DwgObjectReader.WalkResult walk, MoveEntityOp mv,
-        Dictionary<ulong, ShapeExpect> expected, Dictionary<ulong, PolyExpect> expectedPoly)
-    {
-        if (!double.IsFinite(mv.Dx) || !double.IsFinite(mv.Dy))
-            return "射程外：moveEntity 的位移须为有限值。";
-        if (mv.Dx == 0 && mv.Dy == 0)
-            return "射程外：位移为零，几何不变，不落盘。";
-        var e = walk.Entities.Find(x => x.Handle == mv.Handle && !x.IsErased);
-        if (e is null) return $"射程外：h={mv.Handle:X} 不是本图里的存活实体。";
-        if (walk.Records.Find(r => r.Handle == mv.Handle) is null)
-            return $"射程外：h={mv.Handle:X} 在对象流里没有对应记录（写侧无重编码面）。";
-        if (Math.Abs(e.ExtrusionZ - 1.0) > 1e-9)
-            return "射程外：该枚的拉伸方向 Z 非 1（OCS 非默认），几何重编码只按世界系口径写，会改朝向。";
-        switch (e.Kind)
-        {
-            case DwgEntityType.Line:
-            {
-                var ln = new SyntheticLine
-                {
-                    StartX = e.Start.X + mv.Dx, StartY = e.Start.Y + mv.Dy, StartZ = e.StartZ,
-                    EndX = e.End.X + mv.Dx, EndY = e.End.Y + mv.Dy, EndZ = e.EndZ,
-                };
-                WriteSideEdits.MarkGeometryEdited(mv.Handle,
-                    new WriteSideEdits.GeometryEdit(SynthEntityKind.Line, ln, null, null));
-                expected[mv.Handle] = new ShapeExpect(DwgEntityType.Line,
-                    ln.StartX, ln.StartY, ln.EndX);
-                return null;
-            }
-            case DwgEntityType.Circle:
-            {
-                var ci = new SyntheticCircle
-                {
-                    CenterX = e.Center.X + mv.Dx, CenterY = e.Center.Y + mv.Dy,
-                    CenterZ = e.Elevation, Radius = e.Radius, Thickness = e.Thickness,
-                };
-                WriteSideEdits.MarkGeometryEdited(mv.Handle,
-                    new WriteSideEdits.GeometryEdit(SynthEntityKind.Circle, null, ci, null));
-                expected[mv.Handle] = new ShapeExpect(DwgEntityType.Circle,
-                    ci.CenterX, ci.CenterY, ci.Radius);
-                return null;
-            }
-            case DwgEntityType.Arc:
-            {
-                var ar = new SyntheticArc
-                {
-                    CenterX = e.Center.X + mv.Dx, CenterY = e.Center.Y + mv.Dy,
-                    CenterZ = e.Elevation, Radius = e.Radius, Thickness = e.Thickness,
-                    StartAngle = e.StartAngle, EndAngle = e.EndAngle,
-                };
-                WriteSideEdits.MarkGeometryEdited(mv.Handle,
-                    new WriteSideEdits.GeometryEdit(SynthEntityKind.Arc, null, null, ar));
-                expected[mv.Handle] = new ShapeExpect(DwgEntityType.Arc,
-                    ar.CenterX, ar.CenterY, ar.Radius);
-                return null;
-            }
-            case DwgEntityType.LwPolyline:
-            {
-                // 整枚平移 = 顶点表逐点加位移；凸度、顶点宽度、常数宽、厚度、闭合按读侧值原样带走。
-                int n = e.Points.Count;
-                if (n < 2) return "射程外：该多段线顶点不足两枚，无从平移。";
-                var xs = new double[n];
-                var ys = new double[n];
-                for (int i = 0; i < n; i++)
-                {
-                    xs[i] = e.Points[i].X + mv.Dx;
-                    ys[i] = e.Points[i].Y + mv.Dy;
-                }
-                var poly = BuildSyntheticPolyline(e, xs, ys);
-                WriteSideEdits.MarkGeometryEdited(mv.Handle,
-                    new WriteSideEdits.GeometryEdit(SynthEntityKind.LwPolyline, null, null, null, poly));
-                expectedPoly[mv.Handle] = new PolyExpect(n, xs[0], ys[0], e.Closed,
-                    Bulges: poly.Bulges);
-                return null;
-            }
-            default:
-                return $"射程外：moveEntity 本轮只实证 Line/Circle/Arc/LwPolyline（该枚是 {e.Kind}）。";
-        }
     }
 
     /// <summary>

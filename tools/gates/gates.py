@@ -1012,6 +1012,46 @@ def gate_g9():
                                         fail.append("mirrorEntity 弧圆心/半径/起止角互换不合（{0}）".format(
                                             (a9 or {}).get("center")))
 
+                            # 腿 2i: 同一句柄链式变换（累积仿射：先挪再转，最后只写一次几何段）
+                            # 静默覆盖的老缺陷在这里会露出来 —— 若仍各自读原始几何，端点会落在只转不平移的位置。
+                            c_ls = (-(li_r["start"][1] + 5.0), li_r["start"][0] + 10.0)
+                            c_le = (-(li_r["end"][1] + 5.0), li_r["end"][0] + 10.0)
+                            ops10 = os.path.join(GATE_DIR, "g9ops10.json")
+                            _wjson(ops10, {"ops": [
+                                {"op": "moveEntity", "handle": li_r.get("handle"),
+                                 "dx": 10.0, "dy": 5.0},
+                                {"op": "rotateEntity", "handle": li_r.get("handle"),
+                                 "bx": 0.0, "by": 0.0, "angle": 90.0},
+                            ]})
+                            out10 = os.path.join(GATE_DIR, "g9out-chain.dwg")
+                            rep10 = os.path.join(GATE_DIR, "g9rep-chain.json")
+                            rcG, _ = run([CLI, src2, "--ops", ops10, "--output", out10,
+                                          "--report", rep10], timeout=600)
+                            if rcG != 0:
+                                fail.append("链式变换单 rc={0}".format(rcG))
+                            else:
+                                oc10 = (load_json(rep10) or {}).get("outcomes") or []
+                                if len(oc10) != 2 or any(o.get("status") != "Applied"
+                                                        for o in oc10):
+                                    fail.append("链式变换两条未都 Applied（{0}）".format(
+                                        [o.get("status") for o in oc10]))
+                                re10 = os.path.join(GATE_DIR, "g9re-chain.json")
+                                rcH, _ = run([CLI, out10, "--json", re10], timeout=600)
+                                d10 = load_json(re10) if rcH == 0 else None
+                                if d10 is None:
+                                    fail.append("链式回读 rc={0}".format(rcH))
+                                else:
+                                    e10 = {e.get("handle"): e
+                                           for e in (d10.get("entities") or [])}
+                                    l10 = e10.get(li_r.get("handle"))
+                                    if (not l10
+                                            or not near(l10["start"][0], c_ls[0])
+                                            or not near(l10["start"][1], c_ls[1])
+                                            or not near(l10["end"][0], c_le[0])
+                                            or not near(l10["end"][1], c_le[1])):
+                                        fail.append("链式变换（先挪再转）端点不合（{0}）".format(
+                                            (l10 or {}).get("start")))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
@@ -1022,6 +1062,7 @@ def gate_g9():
                           "/scaleEntity 等比缩放（端点/圆心/顶点/半径/常数宽×k，角度与凸度不动）"
                           "/mirrorEntity 关于过基点某方位角直线镜像（端点/圆心/顶点反射，"
                           "弧起止角互换、凸度取反）"
+                          "/同句柄链式变换（累积仿射：先挪再转只写一次几何段）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 

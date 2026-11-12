@@ -5,8 +5,8 @@
 
 ## 现势目标（2026-11-12）：前端编辑写回 DWG
 
-ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（平移/旋转/缩放/镜像/改半径/改端点/
-顶点改删，限 Line/Circle/Arc/LwPolyline）；下一步接前端编辑。
+ADR-001 解冻推进：写侧已打通「新增帧」与「改既有几何」（平移/旋转/缩放/镜像/改参/顶点改删，
+限四族）；下一步接前端编辑。
 
 当前基线：`tools/build.ps1` 0 警告 0 错误；十二门 **12/12 PASS**（G7 643/643、
 G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
@@ -72,9 +72,9 @@ G12 647/647、G8 坏挂 0 项、G11 渲染哈希=基线）。
   自证并入 `--dimangular-check`（G10 调用数不变）；七种标注子类型至此全部有构建器。
 - **写回新增帧（2026-11-12）**：`--ops` 可造 LwPolyline/Line/Circle/Arc 合成帧并回读校验；
   AC1015 链首位宽不足时拒；G9 增腿。
-- **写回改既有几何（2026-11-12）**：`moveEntity`/`rotateEntity`/`scaleEntity`/`mirrorEntity`/
-  `setRadius`/`setEndpoint`/`movePolylineVertex`/`removePolylineVertex`；限 Line/Circle/Arc/
-  LwPolyline，几何段整段重编码（旋转动角度、缩放动长度、镜像翻手性）；入 G9（十三算子）。
+- **写回改既有几何（2026-11-12）**：`moveEntity`/`rotateEntity`/`scaleEntity`/`mirrorEntity`
+  统一为累积仿射（同句柄链式叠乘、只写一次几何段；旋转动角度、缩放动长度、镜像翻手性）；
+  `setRadius`/`setEndpoint`/顶点改删单独一条，与变换混用一律拒；限四族；入 G9（附链式腿）。
 
 ## 未解决项
 
