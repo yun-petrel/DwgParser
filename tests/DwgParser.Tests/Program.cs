@@ -343,6 +343,71 @@ Ok(offSq2 is not null
    && DwgParser.WinForms.EntityOffset.DistanceTo(offSq2!, new Vec2(-2, 5)) is { } dSq2 && dSq2 < 1e-9,
    "正方形：副本过通过点（最近距离 0）");
 
+Console.WriteLine("== 角部几何（EntityChamfer / EntityFillet） ==");
+// 直角两线：A 沿 +x、B 沿 +y，交点即原点。倒角/圆角此前只有 G10 的构建器自证，纯几何层零覆盖。
+var cnA = new DwgEntity { Handle = 60, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(10, 0) };
+var cnB = new DwgEntity { Handle = 61, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(0, 10) };
+var cnC = new DwgEntity { Handle = 62, Kind = DwgEntityType.Circle, Center = new Vec2(0, 0), Radius = 5 };
+Ok(DwgParser.WinForms.EntityChamfer.CanChamfer(cnA, cnB), "倒角：两条不同直线可倒角");
+Ok(!DwgParser.WinForms.EntityChamfer.CanChamfer(cnA, cnA), "倒角：同一实体不成对");
+Ok(!DwgParser.WinForms.EntityChamfer.CanChamfer(cnA, cnC), "倒角：非直线不参与");
+
+bool cnOk = DwgParser.WinForms.EntityChamfer.TryChamfer(cnA, cnB, 2, 2,
+    out var nCA, out var nCB, out var cnLine, out var cnWhy);
+Ok(cnOk, "倒角：直角等距 2 可求解" + (cnOk ? "" : "（" + cnWhy + "）"));
+Ok(Math.Abs(nCA.End.X - 2) < 1e-9 && Math.Abs(nCA.End.Y) < 1e-9, "倒角：A 近端挪到 (2,0)");
+Ok(Math.Abs(nCA.Start.X - 10) < 1e-9, "倒角：A 远端不动 (10,0)");
+Ok(Math.Abs(nCB.End.X) < 1e-9 && Math.Abs(nCB.End.Y - 2) < 1e-9, "倒角：B 近端挪到 (0,2)");
+Ok(Math.Abs(cnLine.Start.X - 2) < 1e-9 && Math.Abs(cnLine.End.Y - 2) < 1e-9
+   && Math.Abs(DwgParser.WinForms.EntityChamfer.Distance(cnLine.Start, cnLine.End) - Math.Sqrt(8)) < 1e-9,
+   "倒角：倒角线连 (2,0)-(0,2)，长 √8");
+
+bool cnOk2 = DwgParser.WinForms.EntityChamfer.TryChamfer(cnA, cnB, 3, 1.5,
+    out var nCA2, out var nCB2, out _, out var cnWhy2);
+Ok(cnOk2 && Math.Abs(nCA2.End.X - 3) < 1e-9 && Math.Abs(nCB2.End.Y - 1.5) < 1e-9,
+   "倒角：不等距 3/1.5 分别落到 (3,0)/(0,1.5)" + (cnOk2 ? "" : "（" + cnWhy2 + "）"));
+
+var cnPar = new DwgEntity { Handle = 63, Kind = DwgEntityType.Line, Start = new Vec2(0, 5), End = new Vec2(10, 5) };
+Ok(!DwgParser.WinForms.EntityChamfer.TryChamfer(cnA, cnPar, 1, 1, out _, out _, out _, out var cnWhyP)
+   && cnWhyP.Contains("平行"), "倒角：平行线被拒");
+Ok(!DwgParser.WinForms.EntityChamfer.TryChamfer(cnA, cnB, 0, 1, out _, out _, out _, out _),
+   "倒角：距离 0 被拒");
+
+Ok(DwgParser.WinForms.EntityFillet.CanFillet(cnA, cnB), "圆角：两条不同直线可圆角");
+bool flOk = DwgParser.WinForms.EntityFillet.TryFillet(cnA, cnB, 2,
+    out var nFA, out var nFB, out var flArc, out var flWhy);
+Ok(flOk, "圆角：直角 r=2 可求解" + (flOk ? "" : "（" + flWhy + "）"));
+Ok(Math.Abs(flArc.Center.X - 2) < 1e-9 && Math.Abs(flArc.Center.Y - 2) < 1e-9,
+   "圆角：圆心在 (2,2)（平分线距交点 r/sin45）");
+Ok(Math.Abs(flArc.Radius - 2) < 1e-9, "圆角：半径原样");
+Ok(Math.Abs(nFA.End.X - 2) < 1e-9 && Math.Abs(nFA.End.Y) < 1e-9
+   && Math.Abs(nFB.End.Y - 2) < 1e-9, "圆角：切点 (2,0)/(0,2) 距交点 r/tan45");
+Ok(Math.Abs(DwgParser.WinForms.EntityChamfer.Distance(flArc.Center, nFA.End) - 2) < 1e-9
+   && Math.Abs(DwgParser.WinForms.EntityChamfer.Distance(flArc.Center, nFB.End) - 2) < 1e-9,
+   "圆角：两切点都在弧上（距圆心=r）");
+double flSweep = flArc.EndAngle - flArc.StartAngle;
+while (flSweep < 0) flSweep += Math.PI * 2;
+Ok(Math.Abs(flSweep - Math.PI / 2) < 1e-9, "圆角：直角弧扫角 = 90 度（逆时针小弧）");
+
+// 半径大于线段长：按 AutoCAD 语义延长线段到切点，不拒绝
+bool flBig = DwgParser.WinForms.EntityFillet.TryFillet(cnA, cnB, 20,
+    out var nFA2, out var nFB2, out var flArc2, out var flWhy2);
+Ok(flBig && Math.Abs(nFA2.End.X - 20) < 1e-9 && Math.Abs(nFB2.End.Y - 20) < 1e-9
+   && Math.Abs(flArc2.Center.X - 20) < 1e-9,
+   "圆角：r=20 超线段长时切点落在延长线 (20,0)/(0,20)" + (flBig ? "" : "（" + flWhy2 + "）"));
+Ok(!DwgParser.WinForms.EntityFillet.TryFillet(cnA, cnPar, 2, out _, out _, out _, out var flWhyP)
+   && flWhyP.Contains("平行"), "圆角：平行线被拒");
+Ok(!DwgParser.WinForms.EntityFillet.TryFillet(cnA, cnB, 0, out _, out _, out _, out _),
+   "圆角：半径 0 被拒");
+
+bool crOk = DwgParser.WinForms.EntityFillet.TryCorner(cnA, cnB,
+    out var nKrA, out var nKrB, out var crWhy);
+Ok(crOk && Math.Abs(nKrA.End.X) < 1e-9 && Math.Abs(nKrA.End.Y) < 1e-9
+   && Math.Abs(nKrB.End.X) < 1e-9 && Math.Abs(nKrB.End.Y) < 1e-9,
+   "角接：两线近端都汇到交点 (0,0)" + (crOk ? "" : "（" + crWhy + "）"));
+Ok(!DwgParser.WinForms.EntityFillet.TryCorner(cnA, cnPar, out _, out _, out var crWhyP)
+   && crWhyP.Contains("平行"), "角接：平行线被拒（无交点）");
+
 Console.WriteLine("== 合并几何（EntityJoin 直线族） ==");
 var jnA = new DwgEntity { Handle = 30, Kind = DwgEntityType.Line, Start = new Vec2(0, 0), End = new Vec2(5, 0) };
 var jnB = new DwgEntity { Handle = 31, Kind = DwgEntityType.Line, Start = new Vec2(5, 0), End = new Vec2(10, 0) };
