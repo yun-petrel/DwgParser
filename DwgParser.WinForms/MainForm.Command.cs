@@ -317,6 +317,16 @@ internal sealed partial class MainForm
                 BeginDraw(DrawKind.DimAngular);
                 break;
 
+            case "DBL":
+            case "DIMBASELINE":
+                BeginChainDim(baseline: true);
+                break;
+
+            case "DCO":
+            case "DIMCONTINUE":
+                BeginChainDim(baseline: false);
+                break;
+
             case "L":
             case "LINE":
                 BeginDraw(DrawKind.Line);

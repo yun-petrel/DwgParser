@@ -263,6 +263,7 @@ internal sealed partial class DwgCanvas : Control
         DrawMarquee(g);
         DrawMeasureOverlay(g);
         DrawRadialOverlay(g);
+        DrawChainOverlay(g);
         DrawMoveOverlay(g);
         DrawBreakOverlay(g);
         DrawTrimOverlay(g);
@@ -485,6 +486,7 @@ internal sealed partial class DwgCanvas : Control
             if (MirrorHandleMouseDown(e)) return;
             if (MeasureHandleMouseDown(e)) return;
             if (RadialHandleMouseDown(e)) return;
+            if (ChainHandleMouseDown(e)) return;
             _marqueePending = true;
             _marqueeActive = false;
             _marqueeStart = e.Location;
@@ -510,8 +512,9 @@ internal sealed partial class DwgCanvas : Control
         StretchHandleMouseMove(e);
         MeasureHandleMouseMove(e);
         RadialHandleMouseMove(e);
+        ChainHandleMouseMove(e);
         if ((_crosshair || _measureActive || _moveActive || _rotateActive || _scaleActive
-             || _offsetActive || _mirrorActive || _trimActive || _radialActive
+             || _offsetActive || _mirrorActive || _trimActive || _radialActive || _chainActive
              || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
 
         if (_scene != null)
@@ -569,6 +572,7 @@ internal sealed partial class DwgCanvas : Control
             return;
         }
 
+        if (e.Button == MouseButtons.Right && ChainHandleFinish()) return;
         if (e.Button == MouseButtons.Right && DrawHandleFinish()) return;
 
         if (e.Button != MouseButtons.Left) return;
@@ -629,6 +633,7 @@ internal sealed partial class DwgCanvas : Control
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Enter && ChainHandleFinish()) return true;
         if (keyData == Keys.Enter && DrawHandleFinish()) return true;
 
         if (keyData == Keys.Escape)
@@ -646,6 +651,7 @@ internal sealed partial class DwgCanvas : Control
             if (MirrorHandleEscape()) return true;
             if (MeasureHandleEscape()) return true;
             if (RadialHandleEscape()) return true;
+            if (ChainHandleEscape()) return true;
             if (_marqueeActive || _marqueePending)
             {
                 _marqueeActive = false;

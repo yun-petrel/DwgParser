@@ -617,6 +617,7 @@ def gate_g10():
         tasks.append((zero.get("stem"), src_of(zero), ["--dimlinear-check"]))
         tasks.append((zero.get("stem"), src_of(zero), ["--dimradial-check"]))
         tasks.append((zero.get("stem"), src_of(zero), ["--dimangular-check"]))
+        tasks.append((zero.get("stem"), src_of(zero), ["--dimbaseline-check"]))
 
     acis = next((f for f in fx if f.get("sourceVersion") == "AC1027"
                  and os.path.exists(src_of(f))), None)
@@ -638,7 +639,8 @@ def gate_g10():
         add("G10", "FAIL", "; ".join(fail))
     else:
         add("G10", "PASS", "只读诊断模式（strings/classes/eedaudit/fieldize/writeback-probe"
-                           "/dimlinear-check 含对齐 /dimradial-check 含直径 /dimangular-check 含内角外角 + acis/preview）"
+                           "/dimlinear-check 含对齐 /dimradial-check 含直径 /dimangular-check 含内角外角"
+                           "/dimbaseline-check 含基线连续 + acis/preview）"
                            "全 rc=0（{0} 次调用，并行 {1} 路）".format(len(tasks), workers))
 
 

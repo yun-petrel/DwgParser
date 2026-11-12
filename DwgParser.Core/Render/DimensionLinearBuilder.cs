@@ -53,6 +53,34 @@ public static class DimensionLinearBuilder
         if (horizontal && Math.Abs(dx) < Tol) horizontal = false;   // 该轴无间距 → 退到另一轴
         if (!horizontal && Math.Abs(dy) < Tol) horizontal = true;
 
+        return TryBuildAxis(origin1, origin2, dimLinePoint, horizontal, out entity, out reason);
+    }
+
+    /// <summary>
+    /// 按<b>指定轴向</b>构建一枚 Linear 标注。串标注（DIMBASELINE / DIMCONTINUE）必须让整串共用
+    /// 同一根轴——每段各自判轴会让尺寸线中途拐弯，图面立刻不可读。轴向由调用方给定，
+    /// 本方法不再自行翻转；该轴没有间距时直接判失败，不偷偷改轴。
+    /// </summary>
+    public static bool TryBuildAxis(Vec2 origin1, Vec2 origin2, Vec2 dimLinePoint, bool horizontal,
+        out DwgEntity? entity, out string reason)
+    {
+        entity = null;
+        reason = "";
+
+        if (!IsFinite(origin1) || !IsFinite(origin2) || !IsFinite(dimLinePoint))
+        {
+            reason = "取点坐标不是有限值";
+            return false;
+        }
+
+        double dx = origin2.X - origin1.X;
+        double dy = origin2.Y - origin1.Y;
+        if (Math.Abs(dx) < Tol && Math.Abs(dy) < Tol)
+        {
+            reason = "两点重合，没有可标注的距离";
+            return false;
+        }
+
         double measurement = horizontal ? Math.Abs(dx) : Math.Abs(dy);
         if (measurement < Tol)
         {
@@ -60,6 +88,8 @@ public static class DimensionLinearBuilder
             return false;
         }
 
+        double midX = (origin1.X + origin2.X) / 2;
+        double midY = (origin1.Y + origin2.Y) / 2;
         var definition = horizontal
             ? new Vec2(midX, dimLinePoint.Y)
             : new Vec2(dimLinePoint.X, midY);
