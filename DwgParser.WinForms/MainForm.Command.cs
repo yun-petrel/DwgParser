@@ -302,6 +302,16 @@ internal sealed partial class MainForm
                 BeginDraw(DrawKind.DimAligned);
                 break;
 
+            case "DRA":
+            case "DIMRADIUS":
+                BeginRadialDim(diametric: false);
+                break;
+
+            case "DDI":
+            case "DIMDIAMETER":
+                BeginRadialDim(diametric: true);
+                break;
+
             case "L":
             case "LINE":
                 BeginDraw(DrawKind.Line);

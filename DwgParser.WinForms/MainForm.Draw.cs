@@ -36,6 +36,8 @@ internal sealed partial class MainForm
         _canvas.GripCancelled += OnGripCancelled;
         _canvas.DrawCompleted += OnDrawCompleted;
         _canvas.DrawCancelled += OnDrawCancelled;
+        _canvas.RadialDimRequested += CompleteRadialDim;
+        _canvas.RadialDimCancelled += CancelRadialDim;
     }
 
     private void BeginDraw(DrawKind kind)
@@ -52,6 +54,7 @@ internal sealed partial class MainForm
         _canvas.ScaleActive = false;
         _canvas.OffsetActive = false;
         _canvas.MirrorActive = false;
+        _canvas.RadialActive = false;
         _canvas.BeginDraw(kind);
         _statusCursor.Text = kind switch
         {

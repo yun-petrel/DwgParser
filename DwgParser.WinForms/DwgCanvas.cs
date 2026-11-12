@@ -262,6 +262,7 @@ internal sealed partial class DwgCanvas : Control
         DrawSelection(g);
         DrawMarquee(g);
         DrawMeasureOverlay(g);
+        DrawRadialOverlay(g);
         DrawMoveOverlay(g);
         DrawBreakOverlay(g);
         DrawTrimOverlay(g);
@@ -483,6 +484,7 @@ internal sealed partial class DwgCanvas : Control
             if (OffsetHandleMouseDown(e)) return;
             if (MirrorHandleMouseDown(e)) return;
             if (MeasureHandleMouseDown(e)) return;
+            if (RadialHandleMouseDown(e)) return;
             _marqueePending = true;
             _marqueeActive = false;
             _marqueeStart = e.Location;
@@ -507,8 +509,10 @@ internal sealed partial class DwgCanvas : Control
         ExtendHandleMouseMove(e);
         StretchHandleMouseMove(e);
         MeasureHandleMouseMove(e);
+        RadialHandleMouseMove(e);
         if ((_crosshair || _measureActive || _moveActive || _rotateActive || _scaleActive
-             || _offsetActive || _mirrorActive || _trimActive || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
+             || _offsetActive || _mirrorActive || _trimActive || _radialActive
+             || _gripDragging || _drawKind is not null) && _mouseInside) Invalidate();
 
         if (_scene != null)
         {
@@ -641,6 +645,7 @@ internal sealed partial class DwgCanvas : Control
             if (OffsetHandleEscape()) return true;
             if (MirrorHandleEscape()) return true;
             if (MeasureHandleEscape()) return true;
+            if (RadialHandleEscape()) return true;
             if (_marqueeActive || _marqueePending)
             {
                 _marqueeActive = false;
