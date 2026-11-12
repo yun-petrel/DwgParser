@@ -1,3 +1,4 @@
+// AI生成
 using DwgParser.Core.IO;
 
 namespace DwgParser.Core.Objects;
@@ -82,12 +83,63 @@ internal static class SyntheticDrawingBuilder
             int headWidth = BlockHeaderOwnedSync.ChainHeadRefWidth(src, btr);
             if (headWidth > 0 && h >> (headWidth * 8) != 0) h = HandleFittingWidth(walk, headWidth);
         }
+        if (h == 0) return 0;
         var rec = NewMTextRecord(h, ms, layer, style, colorText,
             walk.Records[0].SourceVersion, x, y, text, height, legacyEncoding, target);
-        if (target is { } tg2 && tg2.IsR2000())
+        return FinishAppend(walk, rec, ms, h, DwgEntityType.MText, text, target);
+    }
+
+    /// <summary>
+    /// 新增一枚多段线（LwPolyline 合成帧）。顶点按给定 X/Y 逐点写入；闭合与否由 closed 定。
+    /// 与 <see cref="AppendMText"/> 共用 <see cref="FinishAppend"/>：R2000 须先把宿主链首改成新句柄，
+    /// 否则新帧无人认领、回读即失。
+    /// </summary>
+    public static ulong AppendPolyline(DwgObjectReader.WalkResult walk, double[] x, double[] y,
+        bool closed, DwgVersion? target = null)
+    {
+        if (walk.Records.Count == 0) throw new InvalidOperationException("空遍历结果，无法定位宿主块头。");
+        if (x.Length != y.Length || x.Length < 2) return 0;
+        ulong ms = ResolveModelSpace(walk);
+        var (layer, _, colorPoly, _) = PickStyleAndLayer(walk);
+        ulong h = walk.Records.Max(r => r.Handle) + 1;
+        if (target is { } tg && tg.IsR2000())
+        {
+            var src = walk.SourceData ?? Array.Empty<byte>();
+            var btr = walk.Records.FirstOrDefault(r => r.Handle == ms);
+            if (btr is null) return 0;
+            int headWidth = BlockHeaderOwnedSync.ChainHeadRefWidth(src, btr);
+            if (headWidth > 0 && h >> (headWidth * 8) != 0) h = HandleFittingWidth(walk, headWidth);
+            if (h == 0) return 0;
+        }
+        var rec = new DwgObjectRecord
+        {
+            Handle = h, TypeCode = 0x4D, LogicalType = 0x4D,
+            Kind = DwgObjectRecordKind.Entity, SourceVersion = walk.Records[0].SourceVersion,
+            OwnerHandle = ms, LayerHandle = layer, EntMode = 2,
+            NoLinks = !(target is { } t2 && t2.IsR2000()), ColorIndex = colorPoly,
+            HasSyntheticFrame = true,
+            Synthetic = new SyntheticFrame
+            {
+                Kind = SynthEntityKind.LwPolyline,
+                Polyline = new SyntheticPolyline
+                {
+                    Closed = closed,
+                    X = (double[])x.Clone(),
+                    Y = (double[])y.Clone(),
+                },
+            },
+        };
+        return FinishAppend(walk, rec, ms, h, DwgEntityType.LwPolyline, null, target);
+    }
+
+    /// <summary>新增帧的统一收尾：链首改指、入列、owned 登记、标脏。</summary>
+    private static ulong FinishAppend(DwgObjectReader.WalkResult walk, DwgObjectRecord rec,
+        ulong ms, ulong h, DwgEntityType kind, string? text, DwgVersion? target)
+    {
+        if (target is { } tg && tg.IsR2000())
         {
             var btr = walk.Records.FirstOrDefault(r => r.Handle == ms);
-            if (btr is null || h == 0) return 0;
+            if (btr is null) return 0;
             ulong? oldFirst = BlockHeaderOwnedSync.TryRetargetChainHead(
                 walk.SourceData ?? Array.Empty<byte>(), btr, h);
             if (oldFirst is null) return 0;
@@ -99,8 +151,8 @@ internal static class SyntheticDrawingBuilder
         walk.Records.Add(rec);
         if (target is { } tg3 && !tg3.IsR2000()
             && walk.Records.FirstOrDefault(r => r.Handle == ms)?.BlockOwnedHandles is null)
-            walk.Entities.Add(new DwgEntity { Handle = h, Kind = DwgEntityType.MText,
-                OwnerHandle = ms, TextValue = text });
+            walk.Entities.Add(new DwgEntity { Handle = h, Kind = kind, OwnerHandle = ms,
+                TextValue = text ?? "" });
         BlockHeaderOwnedSync.AttachToDecodedVectors(walk, new[] { h });
         WriteSideEdits.MarkObjectStreamEdited();
         WriteSideEdits.SetEditedWalk(walk);

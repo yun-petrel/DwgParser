@@ -30,6 +30,7 @@ dwginfo <文件.dwg> --ops <操作单.json> --output <产出.dwg> --report <报�
   | `setAttrib` | handle, text/tag? | 改 ATTRIB 值 |
   | `delete` | handle | 删实体（含块内），被引用者拒落 |
   | `addMText` | 位置/内容字段 | 新增 MText，报告返回新句柄 |
+  | `addPolyline` | points（`[[x,y],…]`）, closed? | 新增多段线（LwPolyline 合成帧），报告返回新句柄；回读校验顶点数/首点/闭合 |
 - **中文值只走文件**（操作单 JSON），不走 argv——避免控制台编码损字。
 - `--convert <版本>` 可叠加：一步完成「改 + 跨版本转」。
 

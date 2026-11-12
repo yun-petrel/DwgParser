@@ -1,3 +1,4 @@
+// AI生成
 using System.Text.Json;
 using DwgParser.Core;
 using DwgParser.Core.Format;
@@ -174,8 +175,34 @@ public static partial class Program
                         TryStr(j, "layer", out string? lay);
                         ops.Add(new AddMTextOp(Num(j, "x"), Num(j, "y"), mv!, Num(j, "height"), lay));
                         break;
+                    case "addPolyline":
+                        if (!j.TryGetProperty("points", out var pts)
+                            || pts.ValueKind != JsonValueKind.Array || pts.GetArrayLength() < 2)
+                        {
+                            err = $"#{i} addPolyline 缺 points（须为 [[x,y],…] 且不少于两点）。";
+                            return false;
+                        }
+                        var xs = new double[pts.GetArrayLength()];
+                        var ys = new double[pts.GetArrayLength()];
+                        int pi = 0;
+                        foreach (var pt in pts.EnumerateArray())
+                        {
+                            if (pt.ValueKind != JsonValueKind.Array || pt.GetArrayLength() != 2)
+                            {
+                                err = $"#{i} addPolyline 第 {pi} 个点不是 [x,y] 两元组。";
+                                return false;
+                            }
+                            xs[pi] = pt[0].GetDouble();
+                            ys[pi] = pt[1].GetDouble();
+                            pi++;
+                        }
+                        bool closed = j.TryGetProperty("closed", out var cl)
+                                      && cl.ValueKind == JsonValueKind.True;
+                        TryStr(j, "layer", out string? play);
+                        ops.Add(new AddPolylineOp(xs, ys, closed, play));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline）。";
                         return false;
                 }
                 i++;

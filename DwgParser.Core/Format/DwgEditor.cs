@@ -1,3 +1,4 @@
+// AI生成
 using System.Security.Cryptography;
 using System.Text;
 using DwgParser.Core.Objects;
@@ -20,6 +21,7 @@ public static class DwgEditor
         var expected = new Dictionary<ulong, string>();
         var expectedTag = new Dictionary<ulong, string>();
         var expectedGeom = new Dictionary<ulong, (double X, double Y, double H)>();
+        var expectedPoly = new Dictionary<ulong, PolyExpect>();
         DwgVersion tgt = target ?? file.Version;
         try
         {
@@ -50,6 +52,12 @@ public static class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "addMText", newHandle, st, why);
                         break;
+                    case AddPolylineOp p:
+                        why = RegisterAddPolyline(file, tgt, walk, p, expectedPoly,
+                            out ulong newPolyHandle);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "addPolyline", newPolyHandle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -59,6 +67,7 @@ public static class DwgEditor
 
             var touched = new HashSet<ulong>(dropped);
             foreach (var k in expected.Keys) touched.Add(k);
+            foreach (var k in expectedPoly.Keys) touched.Add(k);
             var coverage = new ReferenceCoverage(walk.ObjectsDecoded,
                 walk.ObjectsSeen - walk.ObjectsDecoded,
                 walk.ObjectsDecoded == walk.ObjectsSeen);
@@ -86,7 +95,8 @@ public static class DwgEditor
             var verified = new List<OpOutcome>(outcomes.Count);
             foreach (var o in outcomes)
             {
-                string? miss = Verify(rw, o, expected, expectedTag, expectedGeom, unclaimed);
+                string? miss = Verify(rw, o, expected, expectedTag, expectedGeom, expectedPoly,
+                    unclaimed);
                 ok &= miss is null;
                 verified.Add(o with
                 {
@@ -140,6 +150,7 @@ public static class DwgEditor
     private static string Name(EditOp op) => op switch
     {
         AddMTextOp _ => "addMText",
+        AddPolylineOp _ => "addPolyline",
         _ => op.GetType().Name,
     };
 
@@ -261,11 +272,34 @@ public static class DwgEditor
         return null;
     }
 
+    /// <summary>多段线新增的回读期望：顶点数、首点、闭合标志。</summary>
+    private readonly record struct PolyExpect(int Count, double X0, double Y0, bool Closed);
+
+    private static string? RegisterAddPolyline(IDwgFile file, DwgVersion target,
+        DwgObjectReader.WalkResult walk, AddPolylineOp p, Dictionary<ulong, PolyExpect> expected,
+        out ulong newHandle)
+    {
+        newHandle = 0;
+        if (p.X.Length != p.Y.Length || p.X.Length < 2)
+            return "射程外：addPolyline 的顶点须 X/Y 成对且不少于两枚。";
+        if (target == DwgVersion.AC1015 && file.Version != DwgVersion.AC1015)
+            return "射程外：AC1015 目标的合成帧只在「源同为 AC1015」的链首支上实证过（异档源未验）。";
+        if (p.Layer is not null)
+            return "射程外：按名指定图层本轮未实装（新帧现借图内既有层，见 PickStyleAndLayer）。";
+
+        newHandle = SyntheticDrawingBuilder.AppendPolyline(walk, p.X, p.Y, p.Closed, target);
+        if (newHandle == 0)
+            return "射程外：R2000 宿主块头链首那枚引用装不下新句柄（同宽改写落空，不交出一枚无人认领的帧）。";
+        expected[newHandle] = new PolyExpect(p.X.Length, p.X[0], p.Y[0], p.Closed);
+        return null;
+    }
+
 
     private static string? Verify(DwgObjectReader.WalkResult rw, OpOutcome o,
         IReadOnlyDictionary<ulong, string> expected,
         IReadOnlyDictionary<ulong, string> expectedTag,
         IReadOnlyDictionary<ulong, (double X, double Y, double H)> expectedGeom,
+        IReadOnlyDictionary<ulong, PolyExpect> expectedPoly,
         HashSet<ulong> unclaimed)
     {
         if (o.Status != OpStatus.Applied) return o.Reason;
@@ -273,7 +307,8 @@ public static class DwgEditor
             return rw.Entities.Any(e => e.Handle == o.Handle)
                 ? $"自证不合：产物回读里 h={o.Handle:X} 仍在场（删除未落盘）。"
                 : null;
-        if (o.OpName is not ("setText" or "setAttrib" or "addMText")) return null;
+        if (o.OpName is not ("setText" or "setAttrib" or "addMText" or "addPolyline"))
+            return null;
 
         var e = rw.Entities.Find(x => x.Handle == o.Handle);
         if (e is null) return $"自证不合：产物回读里 h={o.Handle:X} 不见了。";
@@ -286,6 +321,22 @@ public static class DwgEditor
             && (Math.Abs(e.Start.X - g.X) > 1e-6 || Math.Abs(e.Start.Y - g.Y) > 1e-6
                 || Math.Abs(e.Height - g.H) > 1e-6))
             why.Add($"插点/字高不是给定值（给定 ({g.X},{g.Y}) h={g.H} / 产物 ({e.Start.X},{e.Start.Y}) h={e.Height}）");
+        if (expectedPoly.TryGetValue(o.Handle, out var poly))
+        {
+            if (e.Kind != DwgEntityType.LwPolyline)
+                why.Add($"产物实体不是 LwPolyline（是 {e.Kind}）");
+            else
+            {
+                if (e.Points.Count != poly.Count)
+                    why.Add($"顶点数不等（给定 {poly.Count} / 产物 {e.Points.Count}）");
+                else if (e.Points.Count > 0
+                         && (Math.Abs(e.Points[0].X - poly.X0) > 1e-6
+                             || Math.Abs(e.Points[0].Y - poly.Y0) > 1e-6))
+                    why.Add($"首点不是给定值（给定 ({poly.X0},{poly.Y0}) / 产物 ({e.Points[0].X},{e.Points[0].Y})）");
+                if (e.Closed != poly.Closed)
+                    why.Add($"闭合标志不等（给定 {poly.Closed} / 产物 {e.Closed}）");
+            }
+        }
         if (why.Count == 0) return null;
         if (unclaimed.Contains(o.Handle))
             why.Add("写侧未领用该枚 ⇒ 这一档的值级改写闸未放行（闸与实证见 DwgObjectStreamWriter.AttrEdit 文件头）");

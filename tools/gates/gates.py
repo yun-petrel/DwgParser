@@ -542,6 +542,8 @@ def gate_g9():
                 _wjson(ops2, {"ops": [
                     {"op": "setAttrib", "handle": sa.get("handle"), "text": "G9A", "tag": "G9TAG"},
                     {"op": "addMText", "x": 10.5, "y": 20.25, "value": "G9 新增注释", "height": 3.5},
+                    {"op": "addPolyline", "closed": True,
+                     "points": [[0, 0], [10, 0], [10, 5], [0, 5]]},
                     {"op": "delete", "handle": dl.get("handle")},
                 ]})
                 out2 = os.path.join(GATE_DIR, "g9out-kindee.dwg")
@@ -573,11 +575,20 @@ def gate_g9():
                             fail.append("kindee addMText 回读未见新增")
                         if any(e.get("handle") == dl.get("handle") for e in ents):
                             fail.append("kindee delete 回读仍存在")
+                        want_poly = [[0, 0], [10, 0], [10, 5], [0, 5]]
+                        poly_h = next((o.get("handle") for o in (rep or {}).get("outcomes", [])
+                                       if o.get("op") == "addPolyline"), None)
+                        ph = next((e for e in ents if e.get("handle") == poly_h), None)
+                        if not poly_h or not ph:
+                            fail.append("kindee addPolyline 回读未见新句柄")
+                        elif ph.get("points") != want_poly or ph.get("closed") is not True:
+                            fail.append("kindee addPolyline 回读顶点/闭合不合（{0} closed={1}）".format(
+                                ph.get("points"), ph.get("closed")))
 
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/三算子/负例 rc=2/edit-attr）")
+        add("G9", "PASS", "编辑回路（setText/四算子含 addPolyline/负例 rc=2/edit-attr）")
 
 
 # --------------------------------------------------------------------------

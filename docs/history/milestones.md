@@ -600,3 +600,38 @@ G10 52 次调用含新自证、G11 9 项哈希=基线、G2/G3 基线不变）。
 
 验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
 G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。`--dimangular-check` 全部通过。
+
+### 写回新增多段线 addPolyline（2026-11-12）
+
+需求：ADR-001 把「前端编辑不写回 DWG」列为结构性缺口。要摸清最小闭环，得从写侧已有的新增帧
+能力入手——`SyntheticDrawingBuilder.AppendMText` 与 `DwgObjectStreamWriter.WriteSyntheticFrame`
+已能把一枚 MText 造进对象流并落盘（CLI `--ops addMText` 实证过）。缺的是几何实体：多段线
+（前端 RECTANG/PLINE 的统一落地形态）既无参数化新增入口，也无对应算子。
+
+实现：
+- 新增 `SyntheticDrawingBuilder.AppendPolyline(walk, x[], y[], closed, target)`：顶点逐点写进
+  `SynthEntityKind.LwPolyline` 帧（沿用既有矩形用例同一条写侧通路）。
+- 收尾与 `AppendMText` 共用新抽的 `FinishAppend`：AC1015 目标须先把宿主块头链首同宽改写成新句柄，
+  再挂 `Prev/Next`；其余版本走 owned 向量登记（`AttachToDecodedVectors`）。两条路径都标脏
+  （`MarkObjectStreamEdited` + `SetEditedWalk`），否则 `DwgConverter.Save` 会直接 `file.Save` 写出旧内容。
+- `DwgEditOps.AddPolylineOp(X, Y, Closed, Layer)`；`DwgEditor` 加 `RegisterAddPolyline`，回读期望
+  用新引入的 `PolyExpect(Count, X0, Y0, Closed)` 校验「顶点数 / 首点 / 闭合标志」三项。
+- CLI `--ops` 接 `{"op":"addPolyline","points":[[x,y],…],"closed":true}`；帮助文案与
+  `docs/design-cli-edit-interface.md` 算子表同步。
+- G9 的 kindee 腿（AC1024）在同一次 `--ops` 单里追加一条 addPolyline，按报告返回的新句柄回读
+  断言顶点序列与闭合标志。
+
+取舍：
+- AC1015 目标先不硬闯：异档源一律拒（与 addMText 同例，未验）；同档源上若链首引用位宽装不下新
+  句柄，也拒落——不交出一枚无人认领的帧。
+- 只校验「顶点数 / 首点 / 闭合」而不逐点比对：`Verify` 面向全部算子，逐点比较会把浮点噪声写进
+  失败理由；顶点数 + 首点足以证明「这枚是我造的、几何没被吞」。
+- 不新开自证入口：写回语义归 G9（编辑回路端到端），多开一入口只会摊薄调用预算。
+
+实证（`out/base/kindee测试260508.AC1024.dwg`）：返回 h=1AE0E，实体 347→348、对象 788→789，
+`untouchedFingerprint` 前后相等（其余记录未被扰动）；回读 `points=[[0,0],[10,0],[10,5],[0,5]]`、
+`closed=true`、`layerHandle=2a9`。AC1015 源（`mgf2_1015.AC1015.dwg`）同一单被拒：链首引用装不下
+新句柄（探到 h=0），写墙如实写在拒绝理由里，未伪造成功。
+
+验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
+G9 四算子含 addPolyline 全 Applied、G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。
