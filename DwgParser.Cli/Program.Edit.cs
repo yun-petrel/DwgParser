@@ -201,8 +201,22 @@ public static partial class Program
                         TryStr(j, "layer", out string? play);
                         ops.Add(new AddPolylineOp(xs, ys, closed, play));
                         break;
+                    case "addLine":
+                        TryStr(j, "layer", out string? lline);
+                        ops.Add(new AddLineOp(Num(j, "x1"), Num(j, "y1"), Num(j, "z1"),
+                            Num(j, "x2"), Num(j, "y2"), Num(j, "z2"), lline));
+                        break;
+                    case "addCircle":
+                        TryStr(j, "layer", out string? lcirc);
+                        ops.Add(new AddCircleOp(Num(j, "cx"), Num(j, "cy"), Num(j, "radius"), lcirc));
+                        break;
+                    case "addArc":
+                        TryStr(j, "layer", out string? larc);
+                        ops.Add(new AddArcOp(Num(j, "cx"), Num(j, "cy"), Num(j, "radius"),
+                            Num(j, "start"), Num(j, "end"), larc));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc）。";
                         return false;
                 }
                 i++;

@@ -18,3 +18,15 @@ public sealed record AddMTextOp(double X, double Y, string Value, double Height,
 /// </summary>
 public sealed record AddPolylineOp(double[] X, double[] Y, bool Closed,
     string? Layer) : EditOp((ulong?)null);
+
+/// <summary>新增一条直线：两端点三维坐标。</summary>
+public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
+    string? Layer) : EditOp((ulong?)null);
+
+/// <summary>新增一个圆：圆心 + 半径。</summary>
+public sealed record AddCircleOp(double Cx, double Cy, double Radius,
+    string? Layer) : EditOp((ulong?)null);
+
+/// <summary>新增一段圆弧：圆心 + 半径 + 起止角（**度**；入口按度收，落盘转弧度）。</summary>
+public sealed record AddArcOp(double Cx, double Cy, double Radius, double StartDeg, double EndDeg,
+    string? Layer) : EditOp((ulong?)null);

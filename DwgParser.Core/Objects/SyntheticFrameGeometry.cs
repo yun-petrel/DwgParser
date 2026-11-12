@@ -1,3 +1,4 @@
+// AI生成
 namespace DwgParser.Core.Objects;
 
 public enum SynthEntityKind
@@ -5,6 +6,9 @@ public enum SynthEntityKind
     None = 0,
     MText = 1,
     LwPolyline = 2,
+    Line = 3,
+    Circle = 4,
+    Arc = 5,
 }
 
 public sealed class SyntheticMText
@@ -36,9 +40,38 @@ public sealed class SyntheticPolyline
     public double Elevation;
 }
 
+/// <summary>直线：两端点三维坐标。写侧统一「Z 非零」旗标关闭不了就全写（zIsZero=false）。</summary>
+public sealed class SyntheticLine
+{
+    public double StartX, StartY, StartZ;
+    public double EndX, EndY, EndZ;
+}
+
+/// <summary>圆：圆心三维 + 半径 + 厚度 + 拉伸方向（口径见 CircleEntity.ReadGeometry）。</summary>
+public sealed class SyntheticCircle
+{
+    public double CenterX, CenterY, CenterZ;
+    public double Radius;
+    public double Thickness;
+    public double ExtrusionX, ExtrusionY = 0, ExtrusionZ = 1;
+}
+
+/// <summary>圆弧：圆口径 + 起止角（弧度）。</summary>
+public sealed class SyntheticArc
+{
+    public double CenterX, CenterY, CenterZ;
+    public double Radius;
+    public double Thickness;
+    public double ExtrusionX, ExtrusionY = 0, ExtrusionZ = 1;
+    public double StartAngle, EndAngle;
+}
+
 public sealed class SyntheticFrame
 {
     public SynthEntityKind Kind = SynthEntityKind.None;
     public SyntheticMText? MText;
     public SyntheticPolyline? Polyline;
+    public SyntheticLine? Line;
+    public SyntheticCircle? Circle;
+    public SyntheticArc? Arc;
 }

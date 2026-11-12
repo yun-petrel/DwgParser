@@ -544,6 +544,9 @@ def gate_g9():
                     {"op": "addMText", "x": 10.5, "y": 20.25, "value": "G9 新增注释", "height": 3.5},
                     {"op": "addPolyline", "closed": True,
                      "points": [[0, 0], [10, 0], [10, 5], [0, 5]]},
+                    {"op": "addLine", "x1": 1, "y1": 2, "z1": 0, "x2": 11, "y2": 7, "z2": 0},
+                    {"op": "addCircle", "cx": 20, "cy": 30, "radius": 4.5},
+                    {"op": "addArc", "cx": -8, "cy": 6, "radius": 3, "start": 0, "end": 90},
                     {"op": "delete", "handle": dl.get("handle")},
                 ]})
                 out2 = os.path.join(GATE_DIR, "g9out-kindee.dwg")
@@ -585,10 +588,38 @@ def gate_g9():
                             fail.append("kindee addPolyline 回读顶点/闭合不合（{0} closed={1}）".format(
                                 ph.get("points"), ph.get("closed")))
 
+                        def near(a, b):
+                            return a is not None and abs(a - b) <= 1e-9
+
+                        def by_op(name):
+                            h = next((o.get("handle") for o in (rep or {}).get("outcomes", [])
+                                      if o.get("op") == name), None)
+                            if not h:
+                                return None
+                            return next((e for e in ents if e.get("handle") == h), None)
+
+                        le = by_op("addLine")
+                        if not le or not near(le.get("start", [None, None])[0], 1) \
+                                or not near(le.get("start", [None, None])[1], 2) \
+                                or not near(le.get("end", [None, None])[0], 11) \
+                                or not near(le.get("end", [None, None])[1], 7):
+                            fail.append("kindee addLine 回读端点不合")
+                        ce = by_op("addCircle")
+                        if not ce or not near(ce.get("center", [None, None])[0], 20) \
+                                or not near(ce.get("center", [None, None])[1], 30) \
+                                or not near(ce.get("radius"), 4.5):
+                            fail.append("kindee addCircle 回读圆心/半径不合")
+                        ae = by_op("addArc")
+                        if not ae or not near(ae.get("center", [None, None])[0], -8) \
+                                or not near(ae.get("center", [None, None])[1], 6) \
+                                or not near(ae.get("radius"), 3) \
+                                or not near(ae.get("endAngle"), 1.5707963267948966):
+                            fail.append("kindee addArc 回读圆心/半径/止角不合")
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
-        add("G9", "PASS", "编辑回路（setText/四算子含 addPolyline/负例 rc=2/edit-attr）")
+        add("G9", "PASS", "编辑回路（setText/七算子含 addPolyline+addLine/addCircle/addArc/负例 rc=2/edit-attr）")
 
 
 # --------------------------------------------------------------------------

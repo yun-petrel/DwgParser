@@ -101,16 +101,8 @@ internal static class SyntheticDrawingBuilder
         if (x.Length != y.Length || x.Length < 2) return 0;
         ulong ms = ResolveModelSpace(walk);
         var (layer, _, colorPoly, _) = PickStyleAndLayer(walk);
-        ulong h = walk.Records.Max(r => r.Handle) + 1;
-        if (target is { } tg && tg.IsR2000())
-        {
-            var src = walk.SourceData ?? Array.Empty<byte>();
-            var btr = walk.Records.FirstOrDefault(r => r.Handle == ms);
-            if (btr is null) return 0;
-            int headWidth = BlockHeaderOwnedSync.ChainHeadRefWidth(src, btr);
-            if (headWidth > 0 && h >> (headWidth * 8) != 0) h = HandleFittingWidth(walk, headWidth);
-            if (h == 0) return 0;
-        }
+        ulong h = NextHandle(walk, ms, target);
+        if (h == 0) return 0;
         var rec = new DwgObjectRecord
         {
             Handle = h, TypeCode = 0x4D, LogicalType = 0x4D,
@@ -130,6 +122,82 @@ internal static class SyntheticDrawingBuilder
             },
         };
         return FinishAppend(walk, rec, ms, h, DwgEntityType.LwPolyline, null, target);
+    }
+
+    /// <summary>新增一枚直线（LINE 合成帧）。</summary>
+    public static ulong AppendLine(DwgObjectReader.WalkResult walk,
+        double sx, double sy, double sz, double ex, double ey, double ez, DwgVersion? target = null)
+        => AppendEntityFrame(walk, 0x13, DwgEntityType.Line,
+            new SyntheticFrame
+            {
+                Kind = SynthEntityKind.Line,
+                Line = new SyntheticLine
+                {
+                    StartX = sx, StartY = sy, StartZ = sz,
+                    EndX = ex, EndY = ey, EndZ = ez,
+                },
+            }, target);
+
+    /// <summary>新增一枚圆（CIRCLE 合成帧）。</summary>
+    public static ulong AppendCircle(DwgObjectReader.WalkResult walk,
+        double cx, double cy, double cz, double radius, double thickness, DwgVersion? target = null)
+        => AppendEntityFrame(walk, 0x12, DwgEntityType.Circle,
+            new SyntheticFrame
+            {
+                Kind = SynthEntityKind.Circle,
+                Circle = new SyntheticCircle
+                {
+                    CenterX = cx, CenterY = cy, CenterZ = cz,
+                    Radius = radius, Thickness = thickness,
+                },
+            }, target);
+
+    /// <summary>新增一枚圆弧（ARC 合成帧），起止角为弧度。</summary>
+    public static ulong AppendArc(DwgObjectReader.WalkResult walk,
+        double cx, double cy, double cz, double radius, double startAngle, double endAngle,
+        double thickness, DwgVersion? target = null)
+        => AppendEntityFrame(walk, 0x11, DwgEntityType.Arc,
+            new SyntheticFrame
+            {
+                Kind = SynthEntityKind.Arc,
+                Arc = new SyntheticArc
+                {
+                    CenterX = cx, CenterY = cy, CenterZ = cz,
+                    Radius = radius, Thickness = thickness,
+                    StartAngle = startAngle, EndAngle = endAngle,
+                },
+            }, target);
+
+    private static ulong AppendEntityFrame(DwgObjectReader.WalkResult walk, short typeCode,
+        DwgEntityType kind, SyntheticFrame frame, DwgVersion? target)
+    {
+        if (walk.Records.Count == 0) throw new InvalidOperationException("空遍历结果，无法定位宿主块头。");
+        ulong ms = ResolveModelSpace(walk);
+        var (layer, _, colorPoly, _) = PickStyleAndLayer(walk);
+        ulong h = NextHandle(walk, ms, target);
+        if (h == 0) return 0;
+        var rec = new DwgObjectRecord
+        {
+            Handle = h, TypeCode = typeCode, LogicalType = typeCode,
+            Kind = DwgObjectRecordKind.Entity, SourceVersion = walk.Records[0].SourceVersion,
+            OwnerHandle = ms, LayerHandle = layer, EntMode = 2,
+            NoLinks = !(target is { } t && t.IsR2000()), ColorIndex = colorPoly,
+            HasSyntheticFrame = true, Synthetic = frame,
+        };
+        return FinishAppend(walk, rec, ms, h, kind, null, target);
+    }
+
+    /// <summary>新帧句柄：现有最大 +1；R2000 目标若链首位宽装不下，退到能装下的最小空闲句柄。</summary>
+    private static ulong NextHandle(DwgObjectReader.WalkResult walk, ulong ms, DwgVersion? target)
+    {
+        ulong h = walk.Records.Max(r => r.Handle) + 1;
+        if (target is not { } tg || !tg.IsR2000()) return h;
+        var btr = walk.Records.FirstOrDefault(r => r.Handle == ms);
+        if (btr is null) return 0;
+        int headWidth = BlockHeaderOwnedSync.ChainHeadRefWidth(
+            walk.SourceData ?? Array.Empty<byte>(), btr);
+        if (headWidth > 0 && h >> (headWidth * 8) != 0) h = HandleFittingWidth(walk, headWidth);
+        return h;
     }
 
     /// <summary>新增帧的统一收尾：链首改指、入列、owned 登记、标脏。</summary>

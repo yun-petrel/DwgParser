@@ -22,6 +22,7 @@ public static class DwgEditor
         var expectedTag = new Dictionary<ulong, string>();
         var expectedGeom = new Dictionary<ulong, (double X, double Y, double H)>();
         var expectedPoly = new Dictionary<ulong, PolyExpect>();
+        var expectedShape = new Dictionary<ulong, ShapeExpect>();
         DwgVersion tgt = target ?? file.Version;
         try
         {
@@ -58,6 +59,24 @@ public static class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "addPolyline", newPolyHandle, st, why);
                         break;
+                    case AddLineOp l:
+                        why = RegisterAddLine(file, tgt, walk, l, expectedShape,
+                            out ulong newLineHandle);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "addLine", newLineHandle, st, why);
+                        break;
+                    case AddCircleOp c:
+                        why = RegisterAddCircle(file, tgt, walk, c, expectedShape,
+                            out ulong newCircleHandle);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "addCircle", newCircleHandle, st, why);
+                        break;
+                    case AddArcOp a2:
+                        why = RegisterAddArc(file, tgt, walk, a2, expectedShape,
+                            out ulong newArcHandle);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "addArc", newArcHandle, st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -68,6 +87,7 @@ public static class DwgEditor
             var touched = new HashSet<ulong>(dropped);
             foreach (var k in expected.Keys) touched.Add(k);
             foreach (var k in expectedPoly.Keys) touched.Add(k);
+            foreach (var k in expectedShape.Keys) touched.Add(k);
             var coverage = new ReferenceCoverage(walk.ObjectsDecoded,
                 walk.ObjectsSeen - walk.ObjectsDecoded,
                 walk.ObjectsDecoded == walk.ObjectsSeen);
@@ -96,7 +116,7 @@ public static class DwgEditor
             foreach (var o in outcomes)
             {
                 string? miss = Verify(rw, o, expected, expectedTag, expectedGeom, expectedPoly,
-                    unclaimed);
+                    expectedShape, unclaimed);
                 ok &= miss is null;
                 verified.Add(o with
                 {
@@ -151,6 +171,9 @@ public static class DwgEditor
     {
         AddMTextOp _ => "addMText",
         AddPolylineOp _ => "addPolyline",
+        AddLineOp _ => "addLine",
+        AddCircleOp _ => "addCircle",
+        AddArcOp _ => "addArc",
         _ => op.GetType().Name,
     };
 
@@ -294,12 +317,71 @@ public static class DwgEditor
         return null;
     }
 
+    /// <summary>直线/圆/弧的回读期望：实体族 + 三个主参数（直线=起点X/起点Y/终点X；圆与弧=心X/心Y/半径）。</summary>
+    private readonly record struct ShapeExpect(DwgEntityType Kind, double A, double B, double C);
+
+    private static string? RegisterAddLine(IDwgFile file, DwgVersion target,
+        DwgObjectReader.WalkResult walk, AddLineOp l, Dictionary<ulong, ShapeExpect> expected,
+        out ulong newHandle)
+    {
+        newHandle = 0;
+        if (target == DwgVersion.AC1015 && file.Version != DwgVersion.AC1015)
+            return "射程外：AC1015 目标的合成帧只在「源同为 AC1015」的链首支上实证过（异档源未验）。";
+        if (l.Layer is not null)
+            return "射程外：按名指定图层本轮未实装（新帧现借图内既有层，见 PickStyleAndLayer）。";
+        newHandle = SyntheticDrawingBuilder.AppendLine(walk, l.Sx, l.Sy, l.Sz, l.Ex, l.Ey, l.Ez, target);
+        if (newHandle == 0)
+            return "射程外：R2000 宿主块头链首那枚引用装不下新句柄（同宽改写落空，不交出一枚无人认领的帧）。";
+        expected[newHandle] = new ShapeExpect(DwgEntityType.Line, l.Sx, l.Sy, l.Ex);
+        return null;
+    }
+
+    private static string? RegisterAddCircle(IDwgFile file, DwgVersion target,
+        DwgObjectReader.WalkResult walk, AddCircleOp c, Dictionary<ulong, ShapeExpect> expected,
+        out ulong newHandle)
+    {
+        newHandle = 0;
+        if (c.Radius <= 0 || !double.IsFinite(c.Radius))
+            return "射程外：addCircle 的半径须为正有限值。";
+        if (target == DwgVersion.AC1015 && file.Version != DwgVersion.AC1015)
+            return "射程外：AC1015 目标的合成帧只在「源同为 AC1015」的链首支上实证过（异档源未验）。";
+        if (c.Layer is not null)
+            return "射程外：按名指定图层本轮未实装（新帧现借图内既有层，见 PickStyleAndLayer）。";
+        newHandle = SyntheticDrawingBuilder.AppendCircle(walk, c.Cx, c.Cy, 0, c.Radius, 0, target);
+        if (newHandle == 0)
+            return "射程外：R2000 宿主块头链首那枚引用装不下新句柄（同宽改写落空，不交出一枚无人认领的帧）。";
+        expected[newHandle] = new ShapeExpect(DwgEntityType.Circle, c.Cx, c.Cy, c.Radius);
+        return null;
+    }
+
+    private static string? RegisterAddArc(IDwgFile file, DwgVersion target,
+        DwgObjectReader.WalkResult walk, AddArcOp a, Dictionary<ulong, ShapeExpect> expected,
+        out ulong newHandle)
+    {
+        newHandle = 0;
+        if (a.Radius <= 0 || !double.IsFinite(a.Radius))
+            return "射程外：addArc 的半径须为正有限值。";
+        if (!double.IsFinite(a.StartDeg) || !double.IsFinite(a.EndDeg))
+            return "射程外：addArc 的起止角须为有限度数。";
+        if (target == DwgVersion.AC1015 && file.Version != DwgVersion.AC1015)
+            return "射程外：AC1015 目标的合成帧只在「源同为 AC1015」的链首支上实证过（异档源未验）。";
+        if (a.Layer is not null)
+            return "射程外：按名指定图层本轮未实装（新帧现借图内既有层，见 PickStyleAndLayer）。";
+        double s = a.StartDeg * Math.PI / 180.0, e = a.EndDeg * Math.PI / 180.0;
+        newHandle = SyntheticDrawingBuilder.AppendArc(walk, a.Cx, a.Cy, 0, a.Radius, s, e, 0, target);
+        if (newHandle == 0)
+            return "射程外：R2000 宿主块头链首那枚引用装不下新句柄（同宽改写落空，不交出一枚无人认领的帧）。";
+        expected[newHandle] = new ShapeExpect(DwgEntityType.Arc, a.Cx, a.Cy, a.Radius);
+        return null;
+    }
+
 
     private static string? Verify(DwgObjectReader.WalkResult rw, OpOutcome o,
         IReadOnlyDictionary<ulong, string> expected,
         IReadOnlyDictionary<ulong, string> expectedTag,
         IReadOnlyDictionary<ulong, (double X, double Y, double H)> expectedGeom,
         IReadOnlyDictionary<ulong, PolyExpect> expectedPoly,
+        IReadOnlyDictionary<ulong, ShapeExpect> expectedShape,
         HashSet<ulong> unclaimed)
     {
         if (o.Status != OpStatus.Applied) return o.Reason;
@@ -337,10 +419,32 @@ public static class DwgEditor
                     why.Add($"闭合标志不等（给定 {poly.Closed} / 产物 {e.Closed}）");
             }
         }
+        if (expectedShape.TryGetValue(o.Handle, out var sh))
+        {
+            if (e.Kind != sh.Kind)
+                why.Add($"产物实体族不是 {sh.Kind}（是 {e.Kind}）");
+            else
+            {
+                GetPrimaries(e, out double pa, out double pb, out double pc);
+                if (Math.Abs(pa - sh.A) > 1e-6 || Math.Abs(pb - sh.B) > 1e-6
+                    || Math.Abs(pc - sh.C) > 1e-6)
+                    why.Add($"主参数不是给定值（给定 ({sh.A},{sh.B},{sh.C}) / 产物 ({pa},{pb},{pc})）");
+            }
+        }
         if (why.Count == 0) return null;
         if (unclaimed.Contains(o.Handle))
             why.Add("写侧未领用该枚 ⇒ 这一档的值级改写闸未放行（闸与实证见 DwgObjectStreamWriter.AttrEdit 文件头）");
         return $"自证不合：产物回读 h={o.Handle:X} " + string.Join("；", why) + "。";
+    }
+
+    private static void GetPrimaries(DwgEntity e, out double a, out double b, out double c)
+    {
+        if (e.Kind == DwgEntityType.Line)
+        {
+            a = e.Start.X; b = e.Start.Y; c = e.End.X;
+            return;
+        }
+        a = e.Center.X; b = e.Center.Y; c = e.Radius;
     }
 
     private static string Cut(string s) => s.Length <= 24 ? s : "…" + s[(^12)..];

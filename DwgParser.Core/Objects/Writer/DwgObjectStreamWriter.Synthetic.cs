@@ -1,3 +1,4 @@
+// AI生成
 using DwgParser.Core.IO;
 
 namespace DwgParser.Core.Objects;
@@ -22,6 +23,15 @@ public static partial class DwgObjectStreamWriter
                 break;
             case SynthEntityKind.LwPolyline:
                 WriteSyntheticPolylineBody(body, syn.Polyline!);
+                break;
+            case SynthEntityKind.Line:
+                WriteSyntheticLineBody(body, syn.Line!);
+                break;
+            case SynthEntityKind.Circle:
+                WriteSyntheticCircleBody(body, syn.Circle!);
+                break;
+            case SynthEntityKind.Arc:
+                WriteSyntheticArcBody(body, syn.Arc!);
                 break;
             default:
                 return false;
@@ -144,6 +154,35 @@ public static partial class DwgObjectStreamWriter
             w.WriteDD(p.X[i], p.X[i - 1]);
             w.WriteDD(p.Y[i], p.Y[i - 1]);
         }
+    }
+
+    /// <summary>直线：zIsZero 旗标固定 false（两端 Z 都实写），口径见 LineAcR2000Plus.ReadGeometry。</summary>
+    private static void WriteSyntheticLineBody(BitWriter w, SyntheticLine l)
+    {
+        w.WriteB(false);
+        w.WriteRD(l.StartX); w.WriteDD(l.EndX, l.StartX);
+        w.WriteRD(l.StartY); w.WriteDD(l.EndY, l.StartY);
+        w.WriteRD(l.StartZ); w.WriteDD(l.EndZ, l.StartZ);
+    }
+
+    /// <summary>圆：3BD 圆心 + BD 半径 + BT 厚度 + BE 拉伸，口径见 CircleEntity.ReadGeometry。</summary>
+    private static void WriteSyntheticCircleBody(BitWriter w, SyntheticCircle c)
+    {
+        w.WriteBD(c.CenterX); w.WriteBD(c.CenterY); w.WriteBD(c.CenterZ);
+        w.WriteBD(c.Radius);
+        w.WriteBT(c.Thickness);
+        w.WriteBE(c.ExtrusionX, c.ExtrusionY, c.ExtrusionZ);
+    }
+
+    /// <summary>圆弧：圆口径 + 起止角（弧度），口径见 ArcEntity.ReadGeometry。</summary>
+    private static void WriteSyntheticArcBody(BitWriter w, SyntheticArc a)
+    {
+        w.WriteBD(a.CenterX); w.WriteBD(a.CenterY); w.WriteBD(a.CenterZ);
+        w.WriteBD(a.Radius);
+        w.WriteBT(a.Thickness);
+        w.WriteBE(a.ExtrusionX, a.ExtrusionY, a.ExtrusionZ);
+        w.WriteBD(a.StartAngle);
+        w.WriteBD(a.EndAngle);
     }
 
     private static void WriteSyntheticHandleStream(BitWriter w, DwgObjectRecord rec, Target t)

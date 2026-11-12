@@ -635,3 +635,35 @@ G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。`--dimangula
 
 验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
 G9 四算子含 addPolyline 全 Applied、G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。
+
+### 写回新增直线/圆/圆弧（2026-11-12）
+
+需求：上一轮打通多段线写回后，前端绘图命令里最常见的 `LINE / CIRCLE / ARC` 仍无落盘通路。
+写侧合成帧体系（`SynthEntityKind` + `WriteSyntheticFrame`）只认 MText 与 LwPolyline，
+几何实体族要扩就必须先把 body 序列化补齐。
+
+实现：
+- `SynthEntityKind` 加 `Line=3 / Circle=4 / Arc=5`，`SyntheticFrame` 配 `SyntheticLine /
+  SyntheticCircle / SyntheticArc` 三个载体；body 写入按读侧口径成对（`LineAcR2000Plus` 的
+  `zIsZero` + RD/DD 差值编码、`CircleEntity` 的 3BD+BD+BT+BE、`ArcEntity` 再加 BD 起止角）。
+- `SyntheticDrawingBuilder` 加 `AppendLine / AppendCircle / AppendArc`，统一走新抽的
+  `AppendEntityFrame`（句柄分配 → 帧记录 → `FinishAppend`）；句柄分配抽成 `NextHandle`，
+  与原 `AppendPolyline` 共用同一条「R2000 链首位宽退让」逻辑，消除重复。
+- 算子 `addLine / addCircle / addArc`（入口按**度**收角，落盘转弧度）；`DwgEditor` 三个 Register
+  + 新 `ShapeExpect(Kind, A, B, C)` 回读期望：直线校验起点X/起点Y/终点X，圆与弧校验心X/心Y/半径。
+- CLI 解析与帮助文案、`docs/design-cli-edit-interface.md` 算子表同步；G9 kindee 腿同单追加三算子
+  并按报告句柄回读断言。
+
+取舍：
+- 角度单位在入口与存储之间划界：用户与 CLI 说度，DWG 存弧度，换算只发生在 Register 一处，
+  避免「哪层是度」这种口径漂移。
+- 回读只校验三个主参数而非全字段：Verify 面向全部算子，字段级对比会把厚度/拉伸方向的浮点噪声
+  写进失败理由，收益不抵噪声。
+- 三个算子都不新开自证入口，仍归 G9；写回语义本来就属「编辑回路端到端」。
+
+实证（`out/base/kindee测试260508.AC1024.dwg`，一次 ops 单三算子）：`addLine h=1AE0E`、
+`addCircle h=1AE0F`、`addArc h=1AE10`，实体 347→350；回读 `start[1,2] end[11,7]`、
+`center[20,30] radius 4.5`、`center[-8,6] radius 3 endAngle=1.5707963267948966`（90°）全部吻合。
+
+验证：`tools/build.ps1` 0 警告 0 错误；全量十二门 **12/12 PASS**（G7 643/643、G12 647/647、
+G9 七算子含三新算子全 Applied、G10 52 次调用、G11 9 项哈希=基线、G2/G3 基线不变）。
