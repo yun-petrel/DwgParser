@@ -142,6 +142,13 @@ public static partial class DwgEditor
                         st = why is null ? OpStatus.Applied : OpStatus.Rejected;
                         Add(outcomes, i, "mirrorEntity", mi.Handle, st, why);
                         break;
+                    case CopyEntityOp cp:
+                        why = RegisterCopyEntity(file, tgt, walk, cp, expectedShape, expectedPoly,
+                            xform, paramEdited, out ulong newCopyHandle);
+                        st = why is null ? OpStatus.Applied : OpStatus.Rejected;
+                        Add(outcomes, i, "copyEntity", newCopyHandle != 0 ? newCopyHandle : cp.Handle,
+                            st, why);
+                        break;
                     default:
                         Add(outcomes, i, Name(ops[i]), ops[i].Target ?? 0, OpStatus.Rejected,
                             "射程外：该算子本轮未实证");
@@ -247,6 +254,7 @@ public static partial class DwgEditor
         RotateEntityOp _ => "rotateEntity",
         ScaleEntityOp _ => "scaleEntity",
         MirrorEntityOp _ => "mirrorEntity",
+        CopyEntityOp _ => "copyEntity",
         _ => op.GetType().Name,
     };
 

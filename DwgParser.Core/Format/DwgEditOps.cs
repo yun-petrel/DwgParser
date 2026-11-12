@@ -80,6 +80,15 @@ public sealed record ScaleEntityOp(ulong Handle, double BaseX, double BaseY, dou
 public sealed record MirrorEntityOp(ulong Handle, double BaseX, double BaseY,
     double AxisAngleDeg) : EditOp(Handle);
 
+/// <summary>
+/// 把一枚既有实体按 (Dx, Dy) 平移复制一份（源实体**不动**，另起一枚新帧，新句柄由写侧分配）。
+/// 本轮实证 Line / Circle / Arc / LwPolyline：几何量按位移搬动，除位置外的量一律照抄源实体
+/// （半径、起止角、凸度、顶点起止宽、常数宽、厚度、高程、拉伸方向、闭合标志）。
+/// 层与颜色也照抄源实体（与 addLine 的「借图内既有层」口径不同：复制应继承原件样式）。
+/// 位移为零直接拒（新实体与原件完全重合，图纸语义无增益）。
+/// </summary>
+public sealed record CopyEntityOp(ulong Handle, double Dx, double Dy) : EditOp(Handle);
+
 /// <summary>新增一条直线：两端点三维坐标。</summary>
 public sealed record AddLineOp(double Sx, double Sy, double Sz, double Ex, double Ey, double Ez,
     string? Layer) : EditOp((ulong?)null);

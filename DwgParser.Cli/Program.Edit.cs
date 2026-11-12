@@ -296,8 +296,16 @@ public static partial class Program
                         ops.Add(new MirrorEntityOp(handle, Num(j, "bx"), Num(j, "by"),
                             Num(j, "angle")));
                         break;
+                    case "copyEntity":
+                        if (hs is null)
+                        {
+                            err = $"#{i} copyEntity 缺 handle（须为十六进制串）。";
+                            return false;
+                        }
+                        ops.Add(new CopyEntityOp(handle, Num(j, "dx"), Num(j, "dy")));
+                        break;
                     default:
-                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity）。";
+                        err = $"#{i} 未知算子「{name}」（合法：setText/setAttrib/delete/addMText/addPolyline/addLine/addCircle/addArc/moveEntity/setRadius/setEndpoint/movePolylineVertex/removePolylineVertex/rotateEntity/scaleEntity/mirrorEntity/copyEntity）。";
                         return false;
                 }
                 i++;

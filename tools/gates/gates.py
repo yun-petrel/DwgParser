@@ -1052,6 +1052,47 @@ def gate_g9():
                                         fail.append("链式变换（先挪再转）端点不合（{0}）".format(
                                             (l10 or {}).get("start")))
 
+                            # 腿 2j: copyEntity（源逐位不动，新枚按位移搬动；层与颜色继承原件）
+                            ops11 = os.path.join(GATE_DIR, "g9ops11.json")
+                            _wjson(ops11, {"ops": [
+                                {"op": "copyEntity", "handle": li_r.get("handle"),
+                                 "dx": 10.0, "dy": 5.0},
+                            ]})
+                            out11 = os.path.join(GATE_DIR, "g9out-copy.dwg")
+                            rep11 = os.path.join(GATE_DIR, "g9rep-copy.json")
+                            rcI, _ = run([CLI, src2, "--ops", ops11, "--output", out11,
+                                          "--report", rep11], timeout=600)
+                            if rcI != 0:
+                                fail.append("复制单 rc={0}".format(rcI))
+                            else:
+                                re11 = os.path.join(GATE_DIR, "g9re-copy.json")
+                                rcJ, _ = run([CLI, out11, "--json", re11], timeout=600)
+                                d11 = load_json(re11) if rcJ == 0 else None
+                                if d11 is None:
+                                    fail.append("复制回读 rc={0}".format(rcJ))
+                                else:
+                                    oc11 = (load_json(rep11) or {}).get("outcomes") or []
+                                    nhv = oc11[0].get("handle") if oc11 else None
+                                    nh = (format(int(nhv), "x") if isinstance(nhv, int)
+                                          else str(nhv).lower())
+                                    e11 = {e.get("handle"): e
+                                           for e in (d11.get("entities") or [])}
+                                    src0 = e11.get(li_r.get("handle"))
+                                    cp = e11.get(nh) if nh else None
+                                    if (not cp
+                                            or not near(cp["start"][0], li_r["start"][0] + 10.0)
+                                            or not near(cp["start"][1], li_r["start"][1] + 5.0)
+                                            or not near(cp["end"][0], li_r["end"][0] + 10.0)
+                                            or not near(cp["end"][1], li_r["end"][1] + 5.0)):
+                                        fail.append("复制新枚端点不合（{0}）".format(
+                                            (cp or {}).get("start")))
+                                    if (not src0
+                                            or not near(src0["start"][0], li_r["start"][0])
+                                            or not near(src0["start"][1], li_r["start"][1])
+                                            or not near(src0["end"][0], li_r["end"][0])):
+                                        fail.append("复制动了源实体（{0}）".format(
+                                            (src0 or {}).get("start")))
+
     if fail:
         add("G9", "FAIL", "; ".join(fail))
     else:
@@ -1063,6 +1104,7 @@ def gate_g9():
                           "/mirrorEntity 关于过基点某方位角直线镜像（端点/圆心/顶点反射，"
                           "弧起止角互换、凸度取反）"
                           "/同句柄链式变换（累积仿射：先挪再转只写一次几何段）"
+                          "/copyEntity 按位移复制（源逐位不动、新枚继承几何与层色）"
                           "/负例 rc=2 与整圈旋转被拒/edit-attr）")
 
 

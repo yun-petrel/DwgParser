@@ -96,9 +96,24 @@ internal static class SyntheticDrawingBuilder
     /// </summary>
     public static ulong AppendPolyline(DwgObjectReader.WalkResult walk, double[] x, double[] y,
         bool closed, DwgVersion? target = null)
+        => AppendPolylineFrame(walk, new SyntheticPolyline
+        {
+            Closed = closed,
+            X = (double[])x.Clone(),
+            Y = (double[])y.Clone(),
+        }, target);
+
+    /// <summary>
+    /// 按一整枚合成几何新增多段线：凸度/顶点起止宽/常数宽/高程/厚度/拉伸/闭合全部照给的写。
+    /// 复制既有实体时要靠这一版——只给顶点表会把弧段（凸度）与带宽丢掉。
+    /// <paramref name="layerHandle"/> / <paramref name="colorIndex"/> 为 0 时沿用
+    /// <see cref="PickStyleAndLayer"/> 的取法（addPolyline 口径）；非 0 则照抄（copyEntity 要继承原件样式）。
+    /// </summary>
+    public static ulong AppendPolylineFrame(DwgObjectReader.WalkResult walk, SyntheticPolyline poly,
+        DwgVersion? target = null, ulong layerHandle = 0, short colorIndex = 0)
     {
         if (walk.Records.Count == 0) throw new InvalidOperationException("空遍历结果，无法定位宿主块头。");
-        if (x.Length != y.Length || x.Length < 2) return 0;
+        if (poly.X.Length != poly.Y.Length || poly.X.Length < 2) return 0;
         ulong ms = ResolveModelSpace(walk);
         var (layer, _, colorPoly, _) = PickStyleAndLayer(walk);
         ulong h = NextHandle(walk, ms, target);
@@ -107,18 +122,14 @@ internal static class SyntheticDrawingBuilder
         {
             Handle = h, TypeCode = 0x4D, LogicalType = 0x4D,
             Kind = DwgObjectRecordKind.Entity, SourceVersion = walk.Records[0].SourceVersion,
-            OwnerHandle = ms, LayerHandle = layer, EntMode = 2,
-            NoLinks = !(target is { } t2 && t2.IsR2000()), ColorIndex = colorPoly,
+            OwnerHandle = ms, LayerHandle = layerHandle != 0 ? layerHandle : layer, EntMode = 2,
+            NoLinks = !(target is { } t2 && t2.IsR2000()),
+            ColorIndex = colorIndex != 0 ? colorIndex : colorPoly,
             HasSyntheticFrame = true,
             Synthetic = new SyntheticFrame
             {
                 Kind = SynthEntityKind.LwPolyline,
-                Polyline = new SyntheticPolyline
-                {
-                    Closed = closed,
-                    X = (double[])x.Clone(),
-                    Y = (double[])y.Clone(),
-                },
+                Polyline = poly,
             },
         };
         return FinishAppend(walk, rec, ms, h, DwgEntityType.LwPolyline, null, target);
@@ -126,7 +137,8 @@ internal static class SyntheticDrawingBuilder
 
     /// <summary>新增一枚直线（LINE 合成帧）。</summary>
     public static ulong AppendLine(DwgObjectReader.WalkResult walk,
-        double sx, double sy, double sz, double ex, double ey, double ez, DwgVersion? target = null)
+        double sx, double sy, double sz, double ex, double ey, double ez, DwgVersion? target = null,
+        ulong layerHandle = 0, short colorIndex = 0)
         => AppendEntityFrame(walk, 0x13, DwgEntityType.Line,
             new SyntheticFrame
             {
@@ -136,11 +148,12 @@ internal static class SyntheticDrawingBuilder
                     StartX = sx, StartY = sy, StartZ = sz,
                     EndX = ex, EndY = ey, EndZ = ez,
                 },
-            }, target);
+            }, target, layerHandle, colorIndex);
 
     /// <summary>新增一枚圆（CIRCLE 合成帧）。</summary>
     public static ulong AppendCircle(DwgObjectReader.WalkResult walk,
-        double cx, double cy, double cz, double radius, double thickness, DwgVersion? target = null)
+        double cx, double cy, double cz, double radius, double thickness, DwgVersion? target = null,
+        ulong layerHandle = 0, short colorIndex = 0)
         => AppendEntityFrame(walk, 0x12, DwgEntityType.Circle,
             new SyntheticFrame
             {
@@ -150,12 +163,12 @@ internal static class SyntheticDrawingBuilder
                     CenterX = cx, CenterY = cy, CenterZ = cz,
                     Radius = radius, Thickness = thickness,
                 },
-            }, target);
+            }, target, layerHandle, colorIndex);
 
     /// <summary>新增一枚圆弧（ARC 合成帧），起止角为弧度。</summary>
     public static ulong AppendArc(DwgObjectReader.WalkResult walk,
         double cx, double cy, double cz, double radius, double startAngle, double endAngle,
-        double thickness, DwgVersion? target = null)
+        double thickness, DwgVersion? target = null, ulong layerHandle = 0, short colorIndex = 0)
         => AppendEntityFrame(walk, 0x11, DwgEntityType.Arc,
             new SyntheticFrame
             {
@@ -166,10 +179,16 @@ internal static class SyntheticDrawingBuilder
                     Radius = radius, Thickness = thickness,
                     StartAngle = startAngle, EndAngle = endAngle,
                 },
-            }, target);
+            }, target, layerHandle, colorIndex);
 
+    /// <summary>
+    /// 新帧的公共外壳：族码、属主（模型空间）、层与颜色、合成几何。
+    /// <paramref name="layerHandle"/> / <paramref name="colorIndex"/> 为 0 时沿用
+    /// <see cref="PickStyleAndLayer"/> 的取法（新增类算子的既有口径）；非 0 则照抄（复制要继承原件样式）。
+    /// </summary>
     private static ulong AppendEntityFrame(DwgObjectReader.WalkResult walk, short typeCode,
-        DwgEntityType kind, SyntheticFrame frame, DwgVersion? target)
+        DwgEntityType kind, SyntheticFrame frame, DwgVersion? target,
+        ulong layerHandle = 0, short colorIndex = 0)
     {
         if (walk.Records.Count == 0) throw new InvalidOperationException("空遍历结果，无法定位宿主块头。");
         ulong ms = ResolveModelSpace(walk);
@@ -180,8 +199,9 @@ internal static class SyntheticDrawingBuilder
         {
             Handle = h, TypeCode = typeCode, LogicalType = typeCode,
             Kind = DwgObjectRecordKind.Entity, SourceVersion = walk.Records[0].SourceVersion,
-            OwnerHandle = ms, LayerHandle = layer, EntMode = 2,
-            NoLinks = !(target is { } t && t.IsR2000()), ColorIndex = colorPoly,
+            OwnerHandle = ms, LayerHandle = layerHandle != 0 ? layerHandle : layer, EntMode = 2,
+            NoLinks = !(target is { } t && t.IsR2000()),
+            ColorIndex = colorIndex != 0 ? colorIndex : colorPoly,
             HasSyntheticFrame = true, Synthetic = frame,
         };
         return FinishAppend(walk, rec, ms, h, kind, null, target);
