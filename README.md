@@ -39,11 +39,13 @@ DwgParser 是一套基于 C++20 的 DWG/DXF 底层格式引擎，覆盖**读取 
 - MTEXT 解析与自动换行排版
 - 虚线 dash 采样、视图变换、zlib deflate
 
-#### 5. 多格式输出设备
+#### 5. 渲染输出与 AutoCAD 效果一致
 抽象出统一的 `render_device` 接口，一次渲染管线同时产出：
 - **PDF**（含分层、按 layout 渲染）
 - **SVG**
 - **PNG**（栅格化）
+
+渲染效果与 AutoCAD 原生出图一致：线宽档位、虚线 dash 采样、SHX/TTF 字体回退、MTEXT 排版、按 layout 拆分视口裁剪——全部按 AutoCAD PublishToWeb 光栅绘图仪与矢量打印口径还原。
 
 #### 6. 第三方脏文件自修复
 `owned_repair`、`eed_audit`、`proxy_graphics_transcode` 用于修复读取其他 CAD 软件产出的非标准/损坏文件。
@@ -149,11 +151,13 @@ Built-in migrators between the R2000 (Ac1015) / R2004 (Ac1018) / R2007 (Ac1021) 
 - MTEXT parsing with automatic line wrapping
 - Dashed-line dash sampling, view transform, zlib deflate
 
-#### 5. Multi-format output devices
+#### 5. Rendering output matches AutoCAD
 A unified `render_device` interface — one rendering pipeline produces:
 - **PDF** (layered, per-layout)
 - **SVG**
 - **PNG** (rasterized)
+
+The rendered output matches AutoCAD's native plotting: line-weight tiers, dashed-line dash sampling, SHX/TTF font fallback, MTEXT layout, per-layout viewport clipping — all reproduced to the AutoCAD PublishToWeb raster plotter and vector plotting spec.
 
 #### 6. Self-healing for third-party dirty files
 `owned_repair`, `eed_audit`, `proxy_graphics_transcode` repair non-standard / corrupted files produced by other CAD software.
