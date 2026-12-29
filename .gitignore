@@ -361,3 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# Project-specific
+*.rar
+*.zip
+out/
+__pycache__/
