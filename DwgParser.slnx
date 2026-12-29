@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Solution>
+	<Configurations>
+		<BuildType Name="Debug"/>
+		<BuildType Name="Release"/>
+		<BuildType Name="MinSizeRel"/>
+		<BuildType Name="RelWithDebInfo"/>
+		<Platform Name="x64"/>
+	</Configurations>
+	<Project Path="out/build-x64/ALL_BUILD.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="c4d78a04-e0a1-3ae1-90bb-62068e41689f" DefaultStartup="true">
+		<BuildDependency Project="out/build-x64/ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Api/dwg_api.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Cli/dwg_cli_core.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Core/dwg_core.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Rendering/dwg_rendering.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Cli/dwgcli.vcxproj"/>
+		<Build Solution="Debug|*" Project="false"/>
+		<Build Solution="Release|*" Project="false"/>
+		<Build Solution="MinSizeRel|*" Project="false"/>
+		<Build Solution="RelWithDebInfo|*" Project="false"/>
+	</Project>
+	<Project Path="out/build-x64/ZERO_CHECK.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="c73c31c5-cd0a-3cf0-b0c1-ba208889fe9e"/>
+	<Project Path="out/build-x64/Api/dwg_api.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="48365e69-e1e9-355e-a3cb-a01a64c62a5f">
+		<BuildDependency Project="out/build-x64/ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Core/dwg_core.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Rendering/dwg_rendering.vcxproj"/>
+	</Project>
+	<Project Path="out/build-x64/Cli/dwg_cli_core.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="653cfa33-7a58-33f9-9110-6a75252a0ac6">
+		<BuildDependency Project="out/build-x64/ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Api/dwg_api.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Core/dwg_core.vcxproj"/>
+	</Project>
+	<Project Path="out/build-x64/Core/dwg_core.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="610c0691-c636-31a1-9fce-281672b02f2c">
+		<BuildDependency Project="out/build-x64/ZERO_CHECK.vcxproj"/>
+	</Project>
+	<Project Path="out/build-x64/Rendering/dwg_rendering.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="ba0ef730-0f4c-3616-b5fc-6f325c8abbe0">
+		<BuildDependency Project="out/build-x64/ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Core/dwg_core.vcxproj"/>
+	</Project>
+	<Project Path="out/build-x64/Cli/dwgcli.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="a7e5939f-5e18-31cb-a862-55862c3897a9">
+		<BuildDependency Project="out/build-x64/ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Api/dwg_api.vcxproj"/>
+		<BuildDependency Project="out/build-x64/Cli/dwg_cli_core.vcxproj"/>
+	</Project>
+</Solution>

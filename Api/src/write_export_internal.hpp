@@ -1,0 +1,159 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "dwg/api/write_export.hpp"
+#include "dwg/core/diagnostics.hpp"
+#include "dwg/core/format/class_table.hpp"
+#include "dwg/core/version.hpp"
+#include "dwg/core/objects/object_stream_edit.hpp"
+
+namespace dwg::core {
+namespace objects {
+struct LwPolylineGeometry;
+}
+}
+
+namespace dwg::api {
+
+[[nodiscard]] std::optional<dwg::core::objects::GeometryEditMap> BuildGeometryEditMap(
+    const std::vector<EntityGeometryEdit>& edits, dwg::core::DwgVersion version,
+    std::string* error);
+
+inline constexpr const char* kEditLengthHint =
+    "（提示：各版本腿均已支持变长改值，失败与帧长无关——请核对字段与实体族"
+    "是否匹配、该实体帧是否可解）";
+
+inline std::string Hex64(std::uint64_t v) {
+    static const char* kDigits = "0123456789ABCDEF";
+    std::string s;
+    do {
+        s.insert(s.begin(), kDigits[v & 0xF]);
+        v >>= 4;
+    } while (v != 0);
+    return s;
+}
+
+enum class EditField {
+    kStartX, kStartY, kStartZ,
+    kEndX, kEndY, kEndZ,
+    kCenterX, kCenterY, kCenterZ,
+    kRadius,
+
+    kClosed,
+
+    kElevation,
+
+    kConstantWidth, kThickness,
+    kStartAngle, kEndAngle,
+    kMajorX, kMajorY, kMajorZ,
+    kAxisRatio,
+    kPositionX, kPositionY, kPositionZ,
+kHeight, kRotation, kWidthFactor, kRectWidth,
+    kAlignmentX, kAlignmentY,
+    kScaleX, kScaleY, kScaleZ,
+
+    kImageWidth, kImageHeight,
+    kBrightness, kContrast, kFade,
+    kScale, kTextHeight, kArrowSize, kLandingGap,
+
+    kColumnWidth, kRowHeight,
+    kHorzMargin, kVertMargin,
+    kTitleHeight, kHeaderHeight, kDataHeight,
+
+    kFieldLength, kFlags, kLockPosition, kLockedInBlock, kMtextType, kKeepDuplicate,
+};
+
+struct FieldSpec {
+    const char* name;
+    EditField field;
+};
+
+inline constexpr FieldSpec kFieldTable[] = {
+    {"start.x", EditField::kStartX},       {"start.y", EditField::kStartY},
+    {"start.z", EditField::kStartZ},       {"end.x", EditField::kEndX},
+    {"end.y", EditField::kEndY},           {"end.z", EditField::kEndZ},
+    {"center.x", EditField::kCenterX},     {"center.y", EditField::kCenterY},
+    {"center.z", EditField::kCenterZ},     {"radius", EditField::kRadius},
+
+    {"closed", EditField::kClosed},
+
+    {"elevation", EditField::kElevation},
+
+    {"constant_width", EditField::kConstantWidth}, {"thickness", EditField::kThickness},
+    {"start_angle", EditField::kStartAngle}, {"end_angle", EditField::kEndAngle},
+    {"major_axis.x", EditField::kMajorX},  {"major_axis.y", EditField::kMajorY},
+    {"major_axis.z", EditField::kMajorZ},  {"axis_ratio", EditField::kAxisRatio},
+    {"position.x", EditField::kPositionX}, {"position.y", EditField::kPositionY},
+    {"position.z", EditField::kPositionZ},
+    {"height", EditField::kHeight},        {"rotation", EditField::kRotation},
+    {"width_factor", EditField::kWidthFactor}, {"rect_width", EditField::kRectWidth},
+    {"alignment.x", EditField::kAlignmentX}, {"alignment.y", EditField::kAlignmentY},
+    {"scale.x", EditField::kScaleX},       {"scale.y", EditField::kScaleY},
+    {"scale.z", EditField::kScaleZ},
+
+    {"image_width", EditField::kImageWidth}, {"image_height", EditField::kImageHeight},
+    {"brightness", EditField::kBrightness},  {"contrast", EditField::kContrast},
+    {"fade", EditField::kFade},
+    {"scale", EditField::kScale},            {"text_height", EditField::kTextHeight},
+    {"arrow_size", EditField::kArrowSize},   {"landing_gap", EditField::kLandingGap},
+
+    {"horz_margin", EditField::kHorzMargin}, {"vert_margin", EditField::kVertMargin},
+    {"title_height", EditField::kTitleHeight},
+    {"header_height", EditField::kHeaderHeight},
+    {"data_height", EditField::kDataHeight},
+
+    {"field_length", EditField::kFieldLength}, {"flags", EditField::kFlags},
+    {"lock_position", EditField::kLockPosition},
+    {"locked_in_block", EditField::kLockedInBlock},
+    {"mtext_type", EditField::kMtextType},
+    {"keep_duplicate", EditField::kKeepDuplicate},
+};
+
+enum class StringFieldKind {
+    kText, kTag, kPrompt, kUserText, kStyleSheet, kAmbientName, kAmbientBook, kCellText,
+    kMLeaderContentText
+};
+
+struct PendingString {
+    StringFieldKind kind = StringFieldKind::kText;
+    std::string value;
+    int row = -1;
+    int col = -1;
+};
+
+bool StringKindOf(const std::string& name, StringFieldKind* out);
+
+bool TryParseCellTextField(const std::string& name, int* out_row, int* out_col);
+
+bool ApplyScalar(const dwg::core::objects::GeometryEditView& view, EditField f, double v,
+                 bool allow_resize, int index, std::int16_t type_code,
+                 dwg::core::DwgVersion version);
+
+bool ApplyString(const dwg::core::objects::GeometryEditView& view, std::int16_t type_code,
+                 const PendingString& s, dwg::core::DwgVersion version);
+
+bool ApplyTransformToView(const dwg::core::objects::GeometryEditView& view, double m11,
+                          double m12, double m21, double m22, double ox, double oy,
+                          std::string* why);
+
+bool ApplyVertexOps(dwg::core::objects::LwPolylineGeometry& g,
+                    const std::vector<VertexEditOp>& ops, std::string* why);
+
+dwg::core::format::ClassTable ParseClassesForEdits(
+    std::span<const std::uint8_t> source, dwg::core::DwgVersion version,
+    dwg::core::Diagnostics& diags);
+
+enum class Polyline2dCascade { kNotApplicable, kOk, kFailed };
+
+Polyline2dCascade ApplyPolyline2dVertexEdits(
+    const std::vector<std::uint8_t>& source, dwg::core::DwgVersion version,
+    const std::vector<EntityGeometryEdit>& edits, dwg::core::Diagnostics& diags,
+    std::vector<std::uint64_t>* edited_handles, std::vector<std::uint8_t>* out_content,
+    std::string* why);
+
+}

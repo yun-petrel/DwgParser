@@ -1,0 +1,56 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "dwg/api/edit_ops_apply.hpp"
+#include "dwg/core/objects/object_frame.hpp"
+#include "dwg/core/objects/table_row_grow.hpp"
+#include "dwg/core/version.hpp"
+
+namespace dwg::core {
+class Document;
+}
+
+namespace dwg::api::edit_ops_detail {
+
+struct TableRowInsertRecord {
+    std::uint64_t table_handle = 0;
+    int orig_rows = 0;
+    int at = 0;
+    int count = 0;
+    int target_rows = 0;
+    int cols = 0;
+    std::vector<std::string> expected_cell_texts;
+    std::vector<double> expected_row_heights;
+
+    std::vector<std::array<std::int32_t, 3>> source_merge;
+
+    std::vector<dwg::core::objects::TableRowAnchorExtend> source_anchors;
+    std::uint64_t content_handle = 0;
+    std::uint64_t geometry_handle = 0;
+    std::vector<std::uint8_t> content_frame;
+    std::vector<std::uint8_t> geometry_frame;
+};
+
+[[nodiscard]] std::string PlanTableRowInserts(
+    const dwg::core::Document& doc, const std::vector<std::uint8_t>& objects,
+    const std::vector<dwg::core::objects::ObjectFrame>& frames,
+    dwg::core::DwgVersion version, const std::vector<EditOp>& ops,
+    const std::set<std::uint64_t>& value_edit_handles,
+    const std::set<std::uint64_t>& pending_delete,
+    const std::set<std::uint64_t>& layer_edit_handles,
+    const std::set<std::uint64_t>& already_frame_knives,
+    std::vector<OpOutcome>* outcomes,
+    std::map<std::uint64_t, std::vector<std::uint8_t>>* insert_frames,
+    std::vector<TableRowInsertRecord>* records);
+
+[[nodiscard]] std::string VerifyTableRowInsertProduct(
+    const dwg::core::Document& product_doc, const std::vector<std::uint8_t>& product_bytes,
+    dwg::core::DwgVersion version, const std::vector<TableRowInsertRecord>& records);
+
+}
