@@ -171,7 +171,3 @@ function(dwg_standalone_add_upstream module)
         endif()
     endforeach()
 endfunction()
-
-# 部署伪目标占位（原 DwgDeploy.cmake 提供）。顶层构建若未定义 DWG_DEPLOY_DIR，则空操作。
-function(dwg_deploy_artifact target)
-endfunction()

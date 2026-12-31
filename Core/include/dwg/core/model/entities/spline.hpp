@@ -24,6 +24,12 @@
 
 namespace dwg::core {
 
+[[nodiscard]] bool FitSplineCubicCurve(const std::vector<Vec3>& fit_points,
+                                       const Vec3& begin_tangent,
+                                       const Vec3& end_tangent,
+                                       std::vector<Vec3>* out_ctrl,
+                                       std::vector<double>* out_knots);
+
 class Spline final : public Entity {
 public:
     explicit Spline(EntityHandle handle = 0) noexcept : Entity(handle, EntityType::kSpline) {}
@@ -86,6 +92,11 @@ public:
 
     [[nodiscard]] Vec3 EndTangent() const noexcept { return end_tangent_; }
     void SetEndTangent(const Vec3& v) { end_tangent_ = v; }
+
+    [[nodiscard]] bool TrySampleCurve(int steps_per_span, std::vector<Vec3>* out) const;
+
+    [[nodiscard]] bool FitCurveControlPoints(std::vector<Vec3>* ctrl,
+                                             std::vector<double>* knots) const;
 
     [[nodiscard]] Box3 Bounds() const override;
     [[nodiscard]] bool HitTest(const Vec3& point, double tolerance) const override;

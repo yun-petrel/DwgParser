@@ -29,6 +29,9 @@
 #include "dwg/core/format/r2004_target_header.hpp"
 #include "dwg/core/format/r2004_writer.hpp"
 #include "dwg/core/format/r2007_writer.hpp"
+#include "dwg/core/format/r2010_writer.hpp"
+#include "dwg/core/format/r2013_writer.hpp"
+#include "dwg/core/format/r2018_writer.hpp"
 #include "dwg/core/format/info_sections.hpp"
 #include "dwg/core/objects/handle_map.hpp"
 
@@ -547,7 +550,22 @@ bool BuildR2004(const Canonical& doc, DwgVersion target, ConvertStats& stats,
     }
 
     if (!format::ReencodeTargetInfoSections(request.sections, doc.source, target, diags, &stats)) return false;
-    auto built = format::R2004Writer::TryBuildFromSections(request, diags);
+
+    std::optional<std::vector<std::uint8_t>> built;
+    switch (target) {
+        case DwgVersion::kAc1024:
+            built = format::R2010Writer::TryBuildFromSections(request, diags);
+            break;
+        case DwgVersion::kAc1027:
+            built = format::R2013Writer::TryBuildFromSections(request, diags);
+            break;
+        case DwgVersion::kAc1032:
+            built = format::R2018Writer::TryBuildFromSections(request, diags);
+            break;
+        default:
+            built = format::R2004Writer::TryBuildFromSections(request, diags);
+            break;
+    }
     if (!built) return false;
     *out = std::move(*built);
 

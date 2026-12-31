@@ -118,9 +118,32 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
     const bool has_layout_rename = flags.has_layout_rename;
     const bool has_layout_add = flags.has_layout_add;
     const bool has_layout_delete = flags.has_layout_delete;
+    const bool has_rename = flags.has_rename;
+    const bool has_add_layer = flags.has_add_layer;
+    const bool has_delete_layer = flags.has_delete_layer;
+    const bool has_delete_block = flags.has_delete_block;
     if (any_unsupported) {
         return finish_failure("操作单含未实现算子（operator not yet supported）；整单未落盘");
     }
+    if (version == core::DwgVersion::kAc1015 &&
+        (has_add_layer || has_delete_layer || has_delete_block)) {
+        for (std::size_t i = 0; i < ops.size(); ++i) {
+            const auto k = ops[i].kind;
+            if (k == EditOp::Kind::kAddLayer || k == EditOp::Kind::kDeleteLayer ||
+                k == EditOp::Kind::kDeleteBlock) {
+                auto& o = result.outcomes[i];
+                o.status = OpOutcome::Status::kRejected;
+                o.applied = false;
+                o.reason = "AC1015/R2000 暂不支持 " + o.op_name +
+                           "（仅 AC1018 / AC1021 / R2010+ 写回）";
+            }
+        }
+        return finish_failure("操作单含 AC1015/R2000 暂不支持的图层/块增删算子；整单未落盘");
+    }
+    if (has_add_layer && has_delete_layer)
+        return finish_failure("addLayer 与 deleteLayer 同单须分单（LAYER_CONTROL 条目刀互斥）");
+    if (has_delete_block && (has_layout_add || has_layout_delete || has_structural))
+        return finish_failure("deleteBlock 与布局族/结构刀同单须分单（BLOCK_CONTROL 条目刀互斥）");
     if (version == core::DwgVersion::kAc1015 && has_attr) {
         for (std::size_t i = 0; i < ops.size(); ++i) {
             const auto k = ops[i].kind;
@@ -169,6 +192,14 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
                                   &mix_why);
             if (!mix_why.empty()) return finish_failure(mix_why);
             return result;
+        }
+
+        if (has_rename && !has_value && !has_structural && !has_layer && !has_transplant &&
+            !has_table_shrink) {
+            std::string rwhy;
+            const bool handled = ApplyR2000RenameOps(source_path, out_path, ops, &result, &rwhy);
+            if (!rwhy.empty()) return finish_failure(rwhy);
+            if (handled) return result;
         }
         std::string fit_why;
         if (ApplyR2000ViewFitIfNeeded(source_path, out_path, source, ops, &result,
@@ -328,6 +359,8 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
         }
     }
 
+    std::map<std::uint64_t, std::vector<std::uint8_t>> value_frames;
+    std::vector<ValueShift> value_shifts;
     std::set<std::uint64_t> pending_delete;
     std::set<std::uint64_t> used_new_handles;
     std::vector<core::objects::EditOpsReport::Added> added;
@@ -443,7 +476,16 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
         if (core_op.kind == core::objects::EditOp::Kind::kFitView ||
             core_op.kind == core::objects::EditOp::Kind::kRenameLayout ||
             core_op.kind == core::objects::EditOp::Kind::kAddLayout ||
-            core_op.kind == core::objects::EditOp::Kind::kDeleteLayout) {
+            core_op.kind == core::objects::EditOp::Kind::kDeleteLayout ||
+            core_op.kind == core::objects::EditOp::Kind::kRenameLayer ||
+            core_op.kind == core::objects::EditOp::Kind::kRenameTextStyle ||
+            core_op.kind == core::objects::EditOp::Kind::kRenameDimStyle ||
+            core_op.kind == core::objects::EditOp::Kind::kRenameTableStyle ||
+            core_op.kind == core::objects::EditOp::Kind::kRenameBlock ||
+            core_op.kind == core::objects::EditOp::Kind::kRenameLinetype ||
+            core_op.kind == core::objects::EditOp::Kind::kAddLayer ||
+            core_op.kind == core::objects::EditOp::Kind::kDeleteLayer ||
+            core_op.kind == core::objects::EditOp::Kind::kDeleteBlock) {
 
             result.outcomes[i] = std::move(o);
             continue;
@@ -460,6 +502,14 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
             }
             if (!core_op.attribs.empty()) {
 
+                if (!core_op.linetype_name.empty() || core_op.line_weight_raw >= 0) {
+                    o.status = OpOutcome::Status::kRejected;
+                    o.applied = false;
+                    o.reason = "addBlockReference 带 attributes 时 linetype/lineweight 暂不接入"
+                               "（属性链不在本阶段射程；请去掉 attributes 或两键）";
+                    result.outcomes[i] = std::move(o);
+                    continue;
+                }
                 core::objects::FrameContext attr_ctx = ctx;
                 if (!core_op.layer_name.empty()) {
                     const auto lit = layer_by_name.find(core_op.layer_name);
@@ -494,6 +544,14 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
         }
         if (core_op.kind == core::objects::EditOp::Kind::kAddBlockDefinition) {
 
+            if (!core_op.linetype_name.empty() || core_op.line_weight_raw >= 0) {
+                o.status = OpOutcome::Status::kRejected;
+                o.applied = false;
+                o.reason = "addBlockDefinition 的 linetype/lineweight 暂不接入"
+                           "（块定义与 members 不在本阶段射程）";
+                result.outcomes[i] = std::move(o);
+                continue;
+            }
             core::objects::FrameContext def_ctx = ctx;
             if (!core_op.layer_name.empty()) {
                 const auto lit = layer_by_name.find(core_op.layer_name);
@@ -590,6 +648,18 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
             frame_ctx.layer_handle = lit->second;
         }
         if (core_op.color != 0) frame_ctx.color = static_cast<std::uint16_t>(core_op.color);
+
+        {
+            const std::string attr_why =
+                ResolveAddEntityAttrs(core_op, ltype_by_name, &frame_ctx);
+            if (!attr_why.empty()) {
+                o.status = OpOutcome::Status::kRejected;
+                o.applied = false;
+                o.reason = attr_why;
+                result.outcomes[i] = std::move(o);
+                continue;
+            }
+        }
         std::string why;
         auto frame = core::objects::BuildEntityFrame(version, handle, type_code,
                                                      core_op, frame_ctx, &why);
@@ -617,6 +687,22 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
         result.outcomes[i] = std::move(o);
     }
 
+    std::set<std::uint64_t> added_layer_handles;
+    if (has_add_layer) {
+        const std::string add_why = PlanLayerAdditions(
+            host_doc, objects, walk.frames, frame_by_handle, version, ops, ltype_by_name,
+            &result.outcomes, &value_frames, &value_shifts, &added, &used_new_handles,
+            &max_handle, &layer_by_name, &layer_record_handles, &added_layer_handles);
+        if (!add_why.empty()) return finish_failure(add_why);
+    }
+    if (has_delete_layer || has_delete_block) {
+        const std::string del_why = PlanSymbolDeletions(
+            host_doc, objects, walk.frames, frame_by_handle, version, ops, &result.outcomes,
+            &pending_delete, &value_frames, &value_shifts, &layer_by_name,
+            &layer_record_handles);
+        if (!del_why.empty()) return finish_failure(del_why);
+    }
+
     edit_ops_detail::LayerEditPlan layer_plan;
     {
         edit_ops_detail::LayerPlanContext lctx;
@@ -629,6 +715,13 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
         lctx.layer_record_handles = &layer_record_handles;
         lctx.ltype_by_name = &ltype_by_name;
         edit_ops_detail::PlanLayerEdits(lctx, &result, &layer_plan);
+    }
+
+    if (!added_layer_handles.empty() && !layer_plan.layer_record_ops.empty()) {
+        const std::string patch_why = ApplyAddLayerRecordPatches(
+            layer_plan.layer_record_ops, layer_plan.layer_record_op_indices, version,
+            added_layer_handles, &added, &result.outcomes);
+        if (!patch_why.empty()) return finish_failure(patch_why);
     }
     const auto& layer_edits = layer_plan.layer_edits;
     const auto& layer_op_indices = layer_plan.layer_op_indices;
@@ -704,11 +797,21 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
     }
 
     std::map<std::uint64_t, std::vector<std::uint8_t>> rename_frames;
+    std::map<std::uint64_t, std::vector<std::uint8_t>> symbol_rename_frames;
     if (has_layout_rename) {
         const std::string rename_why = PlanLayoutRenames(host_doc, objects, walk.frames, ops,
                                                           &result.outcomes, &rename_frames);
         if (!rename_why.empty()) return finish_failure(rename_why);
     }
+
+    if (has_rename) {
+        const std::string rename_why =
+            PlanSymbolRenames(host_doc, objects, walk.frames, frame_by_handle, version,
+                              host_doc.Codepage(), ops, &result.outcomes,
+                              &symbol_rename_frames);
+        if (!rename_why.empty()) return finish_failure(rename_why);
+    }
+
     LayoutFamilyPlan layout_plan;
     if (has_layout_add || has_layout_delete) {
         if (!block_control_patches.empty() || !block_control_entries.empty()) {
@@ -739,9 +842,6 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
             [](const OpOutcome& x) { return x.status == OpOutcome::Status::kRejected; }));
         return result;
     }
-
-    std::map<std::uint64_t, std::vector<std::uint8_t>> value_frames;
-    std::vector<ValueShift> value_shifts;
 
     if (const std::string mirror_why = SyncTableCellMirrors(
             host_doc, version, ops, result.outcomes, objects, frame_by_handle,
@@ -802,6 +902,15 @@ EditOpsResult ApplyEditOpsFile(const std::string& source_path, const std::string
             &value_frames, &value_shifts);
         !merge_why.empty()) {
         return finish_failure(merge_why);
+    }
+    if (!symbol_rename_frames.empty()) {
+        const std::map<std::uint64_t, std::vector<std::uint8_t>> empty_batch;
+        if (const std::string swhy = MergeReplacementFrames(
+                symbol_rename_frames, "renameTableRecord", empty_batch, "", walk.frames,
+                &value_frames, &value_shifts);
+            !swhy.empty()) {
+            return finish_failure(swhy);
+        }
     }
 
     for (auto& [bh, bytes] : transplant_plan.block_frames) {

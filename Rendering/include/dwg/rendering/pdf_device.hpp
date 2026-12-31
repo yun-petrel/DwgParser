@@ -23,25 +23,19 @@
 #include <string>
 #include <vector>
 
-#include "dwg/rendering/draw_device.hpp"
+#include "dwg/rendering/device_base.hpp"
 #include "dwg/rendering/mtext_parser.hpp"
 #include "dwg/rendering/text_backend.hpp"
 #include "dwg/rendering/view_transform.hpp"
 
 namespace dwg::rendering {
 
-class PdfDevice final : public DrawDevice {
+class PdfDevice final : public DeviceBase {
 public:
     PdfDevice() = default;
 
-    void SetDarkBackground(bool dark) noexcept { dark_ = dark; }
-    [[nodiscard]] bool DarkBackground() const noexcept { return dark_; }
-
-    void SetPointMarker(PointMarker marker) noexcept;
-    [[nodiscard]] PointMarker PointMarkerStyle() const noexcept { return point_marker_; }
-
     void DrawPointMarker(const dwg::core::Vec2& center, const StrokeStyle& stroke,
-                         const FillStyle& fill, double radius_world = 0.0);
+                         const FillStyle& fill, double radius_world = 0.0) override;
 
     void BeginPass(const Viewport& viewport) override;
     void EndPass() override;
@@ -80,10 +74,6 @@ public:
     void SetCompression(bool on) noexcept { compress_ = on; }
     [[nodiscard]] bool CompressionEnabled() const noexcept { return compress_; }
 
-    [[nodiscard]] std::size_t ElementCount() const noexcept { return element_count_; }
-
-    [[nodiscard]] bool Balanced() const noexcept { return !pass_open_ && pass_count_ > 0; }
-
 private:
     [[nodiscard]] static std::string Number(double v);
     [[nodiscard]] std::string Point(const dwg::core::Vec2& world) const;
@@ -116,18 +106,10 @@ private:
     std::ostringstream content_;
     std::vector<PendingShading> shadings_;
     std::vector<double> ext_g_states_;
-
-    bool dark_ = false;
-    PointMarker point_marker_ = PointMarker::kDot;
-    std::uint32_t default_ink_ = 0x000000u;
-    ViewTransform transform_;
     Viewport viewport_;
     std::unique_ptr<TextBackend> text_ = TextBackend::CreateDefault();
-    bool pass_open_ = false;
     bool compress_ = true;
     int clip_depth_ = 0;
-    int pass_count_ = 0;
-    std::size_t element_count_ = 0;
 };
 
 }

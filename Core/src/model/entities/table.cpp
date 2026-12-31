@@ -128,6 +128,26 @@ bool ParseTableCellTextKey(const std::string& key, int* out_row, int* out_col) {
     return true;
 }
 
+bool ParseTableIndexedKey(const std::string& key, const char* prefix, int* out_index) {
+    if (out_index == nullptr) return false;
+    const std::string p(prefix);
+    if (key.size() <= p.size() || key.compare(0, p.size(), p) != 0 ||
+        key[p.size()] != '.') {
+        return false;
+    }
+    int acc = 0;
+    const std::size_t start = p.size() + 1;
+    if (start >= key.size()) return false;
+    for (std::size_t i = start; i < key.size(); ++i) {
+        const char ch = key[i];
+        if (ch < '0' || ch > '9') return false;
+        acc = acc * 10 + (ch - '0');
+        if (acc > 1000000) return false;
+    }
+    *out_index = acc;
+    return true;
+}
+
 }
 
 EditStatus Table::Apply(const edit::EditCommand& command) {
@@ -174,6 +194,26 @@ EditStatus Table::Apply(const edit::EditCommand& command) {
     if (command.key == "position.z") { SetElevation(command.scalar); return EditStatus::Success(); }
     if (command.key == "rotation") { SetRotation(command.scalar); return EditStatus::Success(); }
     if (command.key == "elevation") { SetElevation(command.scalar); return EditStatus::Success(); }
+
+    int index = -1;
+    if (ParseTableIndexedKey(command.key, "row_height", &index)) {
+        if (!std::isfinite(command.scalar) || command.scalar <= 0.0)
+            return EditStatus::Fail("TABLE 行高须为正有限值: " + command.key);
+        if (index < 0 || static_cast<std::size_t>(index) >= row_heights_.size())
+            return EditStatus::Fail("TABLE 行高越界: " + command.key);
+        row_heights_[static_cast<std::size_t>(index)] = command.scalar;
+        MarkModelEdited();
+        return EditStatus::Success();
+    }
+    if (ParseTableIndexedKey(command.key, "column_width", &index)) {
+        if (!std::isfinite(command.scalar) || command.scalar <= 0.0)
+            return EditStatus::Fail("TABLE 列宽须为正有限值: " + command.key);
+        if (index < 0 || static_cast<std::size_t>(index) >= col_widths_.size())
+            return EditStatus::Fail("TABLE 列宽越界: " + command.key);
+        col_widths_[static_cast<std::size_t>(index)] = command.scalar;
+        MarkModelEdited();
+        return EditStatus::Success();
+    }
 
     if (command.key == "rows" || command.key == "columns")
         return EditStatus::Fail(

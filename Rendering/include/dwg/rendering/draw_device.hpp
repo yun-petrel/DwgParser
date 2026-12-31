@@ -219,6 +219,8 @@ struct TextRequest {
     bool underline = false;
 
     bool align_horizontal_to_ink = false;
+
+    std::int16_t generation_flags = 0;
 };
 
 class DrawDevice {
@@ -247,6 +249,11 @@ public:
 
     virtual void DrawCircle(const dwg::core::Vec2& center, double radius,
                             const StrokeStyle& stroke, const FillStyle& fill) = 0;
+
+    virtual void DrawPointMarker(const dwg::core::Vec2& center, const StrokeStyle& stroke,
+                                 const FillStyle& fill, double radius_world = 0.0) {
+        DrawCircle(center, radius_world, stroke, fill);
+    }
 
     virtual void DrawPolyline(std::span<const dwg::core::Vec2> points, bool closed,
                               const StrokeStyle& stroke, const FillStyle& fill) = 0;

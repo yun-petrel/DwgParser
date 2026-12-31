@@ -266,6 +266,10 @@ struct EntityInfo {
         std::uint64_t ltype_handle = 0;
 
         std::string ltype_name;
+
+        std::uint64_t arrow_handle = 0;
+
+        std::string arrow_name;
     };
 
     struct MLeaderNode {
@@ -697,6 +701,10 @@ struct TableObjectInfo {
     std::string name;
     bool has_color = false;
     std::int32_t color = 0;
+
+    bool has_true_color = false;
+
+    std::uint32_t true_color = 0;
     std::int32_t dxf70 = 0;
     bool frozen = false;
     bool off = false;
@@ -1145,6 +1153,10 @@ public:
     [[nodiscard]] double Celtscale() const;
 
     [[nodiscard]] bool PsltScale() const;
+
+    [[nodiscard]] std::vector<std::string> HeaderVarNames() const;
+
+    [[nodiscard]] std::string HeaderVarText(const std::string& name) const;
 
     [[nodiscard]] std::string ObjectTypeName(std::int16_t type_code) const;
 

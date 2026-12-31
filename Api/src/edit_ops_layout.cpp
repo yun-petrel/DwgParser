@@ -18,6 +18,9 @@
 #include "dwg/core/format/container_r2007.hpp"
 #include "dwg/core/format/r2004_writer.hpp"
 #include "dwg/core/format/r2007_writer.hpp"
+#include "dwg/core/format/r2010_writer.hpp"
+#include "dwg/core/format/r2013_writer.hpp"
+#include "dwg/core/format/r2018_writer.hpp"
 #include "dwg/core/model/entities/symbol_tables.hpp"
 #include "dwg/core/objects/handle_map.hpp"
 #include "dwg/core/objects/layout_frame_codec.hpp"
@@ -557,8 +560,15 @@ std::string ApplyViewFitPass(const std::string& source_name,
         return std::nullopt;
     };
     std::optional<std::vector<std::uint8_t>> built;
+
     if (version == core::DwgVersion::kAc1021) {
         built = core::format::R2007Writer::TryBuild(first_product, diags, transform);
+    } else if (version == core::DwgVersion::kAc1024) {
+        built = core::format::R2010Writer::TryBuild(first_product, diags, transform);
+    } else if (version == core::DwgVersion::kAc1027) {
+        built = core::format::R2013Writer::TryBuild(first_product, diags, transform);
+    } else if (version == core::DwgVersion::kAc1032) {
+        built = core::format::R2018Writer::TryBuild(first_product, diags, transform);
     } else {
         built = core::format::R2004Writer::TryBuild(first_product, diags, transform);
     }

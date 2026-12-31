@@ -23,6 +23,8 @@
 #include "dwg/core/model/entities/hatch_geometry.hpp"
 #include "dwg/core/objects/nurbs_sampler.hpp"
 #include "dwg/rendering/aci_palette.hpp"
+#include "dwg/rendering/device_base.hpp"
+#include "dwg/rendering/device_factory.hpp"
 #include "dwg/rendering/draw_device.hpp"
 #include "dwg/rendering/pdf_device.hpp"
 #include "dwg/rendering/png_encoder.hpp"
@@ -129,6 +131,101 @@ std::vector<std::vector<dwg::core::Vec2>> ShapeStrokesOf(const EntityInfo& e) {
     return out;
 }
 
+void AccumulateWidePolylineExtent(const EntityInfo& e, Box3& box, FramePoints* pts) {
+    const std::size_t n = e.vertices.size();
+    if (n < 2) return;
+    std::vector<double> sw(n, 0.0), ew(n, 0.0), bulges(n, 0.0);
+    if (e.vertex_start_widths.size() == n && e.vertex_end_widths.size() == n) {
+        for (std::size_t i = 0; i < n; ++i) {
+            sw[i] = (std::isfinite(e.vertex_start_widths[i]) && e.vertex_start_widths[i] > 0.0)
+                        ? e.vertex_start_widths[i] : 0.0;
+            ew[i] = (std::isfinite(e.vertex_end_widths[i]) && e.vertex_end_widths[i] > 0.0)
+                        ? e.vertex_end_widths[i] : 0.0;
+        }
+    } else if (std::isfinite(e.constant_width) && e.constant_width > 0.0) {
+        std::fill(sw.begin(), sw.end(), e.constant_width);
+        std::fill(ew.begin(), ew.end(), e.constant_width);
+    } else {
+        return;
+    }
+    if (e.bulges.size() == n)
+        for (std::size_t i = 0; i < n; ++i)
+            bulges[i] = std::isfinite(e.bulges[i]) ? e.bulges[i] : 0.0;
+    bool any_width = false;
+    for (std::size_t i = 0; i < n; ++i)
+        if (sw[i] > 0.0 || ew[i] > 0.0) { any_width = true; break; }
+    if (!any_width) return;
+    const auto add = [&box, pts](double x, double y) {
+        AddFrame(box, pts, dwg::core::Vec3{x, y, 0.0});
+    };
+    const auto vx = [&e](std::size_t i) { return ToVec2(e.vertices[i]); };
+    const std::size_t segs = e.closed ? n : n - 1;
+    for (std::size_t i = 0; i < segs; ++i) {
+        const std::size_t j = (i + 1) % n;
+        const Vec2 a = vx(i), b = vx(j);
+        const double h0 = sw[i] * 0.5, h1 = ew[i] * 0.5;
+        if (!(h0 > 0.0) && !(h1 > 0.0)) continue;
+
+        if (std::isfinite(bulges[i]) && std::fabs(bulges[i]) > 1e-12) {
+            const double theta = 4.0 * std::atan(bulges[i]);
+            const double dx = b.x - a.x, dy = b.y - a.y;
+            const double d = std::hypot(dx, dy);
+            const double sin_half = std::sin(theta * 0.5);
+            if (std::isfinite(theta) && std::fabs(theta) < 2.0 * kPi && d > 1e-12 &&
+                std::fabs(sin_half) > 1e-15) {
+                const double nx = -dy / d, ny = dx / d;
+                const double offset = d / (2.0 * std::tan(theta * 0.5));
+                const double cx = (a.x + b.x) * 0.5 + nx * offset;
+                const double cy = (a.y + b.y) * 0.5 + ny * offset;
+                const double r = std::fabs(d / (2.0 * sin_half));
+                if (r > 1e-12 && std::isfinite(r)) {
+                    const double a0 = std::atan2(a.y - cy, a.x - cx);
+                    int steps = static_cast<int>(std::ceil(std::fabs(theta) / (kPi / 64.0)));
+                    steps = std::max(8, std::min(256, steps));
+                    for (int k = 0; k <= steps; ++k) {
+                        const double t = static_cast<double>(k) / steps;
+                        const double ang = a0 + theta * t;
+                        const double ux = std::cos(ang), uy = std::sin(ang);
+                        const double h = h0 + (h1 - h0) * t;
+                        const double bx = cx + r * ux, by = cy + r * uy;
+                        add(bx + ux * h, by + uy * h);
+                        add(bx - ux * h, by - uy * h);
+                    }
+                    continue;
+                }
+            }
+        }
+
+        const double dx = b.x - a.x, dy = b.y - a.y;
+        const double len = std::hypot(dx, dy);
+        if (!(len > 1e-12) || !std::isfinite(len)) continue;
+        const double nx = -dy / len, ny = dx / len;
+        if (h0 <= 0.0 && h1 > 0.0) {
+            add(a.x, a.y);
+            add(b.x + nx * h1, b.y + ny * h1);
+            add(b.x - nx * h1, b.y - ny * h1);
+        } else if (h0 > 0.0 && h1 <= 0.0) {
+            add(a.x + nx * h0, a.y + ny * h0);
+            add(b.x, b.y);
+            add(a.x - nx * h0, a.y - ny * h0);
+        } else {
+            add(a.x + nx * h0, a.y + ny * h0);
+            add(b.x + nx * h1, b.y + ny * h1);
+            add(b.x - nx * h1, b.y - ny * h1);
+            add(a.x - nx * h0, a.y - ny * h0);
+        }
+    }
+
+    const std::size_t first = e.closed ? 0 : 1;
+    const std::size_t last = e.closed ? n : n - 1;
+    for (std::size_t i = first; i < last; ++i) {
+        const double h = std::max(ew[(i + n - 1) % n], sw[i]) * 0.5;
+        if (!(h > 0.0) || !std::isfinite(h)) continue;
+        const Vec2 c = vx(i);
+        add(c.x - h, c.y); add(c.x + h, c.y); add(c.x, c.y - h); add(c.x, c.y + h);
+    }
+}
+
 void Accumulate(const EntityInfo& e, SvgShape shape, Box3& box, FramePoints* pts) {
     switch (shape) {
         case SvgShape::kLine:
@@ -157,7 +254,15 @@ void Accumulate(const EntityInfo& e, SvgShape shape, Box3& box, FramePoints* pts
         }
         case SvgShape::kPolyline:
         case SvgShape::kPolygon:
+
+            if (shape == SvgShape::kPolyline && e.type == "Spline" && !e.spline_nurbs) {
+                std::vector<Vec2> fit_pts;
+                if (SampleFitSplinePoints(e, &fit_pts))
+                    for (const auto& p : fit_pts) AddFrame(box, pts, p);
+            }
             for (const auto& v : e.vertices) AddFrame(box, pts, ToVec2(v));
+            if (e.type == "LwPolyline" || e.type == "Polyline2D")
+                AccumulateWidePolylineExtent(e, box, pts);
             break;
         case SvgShape::kHatch: {
 
@@ -373,16 +478,29 @@ std::pair<std::vector<EntityInfo>, std::vector<SvgShape>> BuildRenderList(
             if (paper) paper_roots.push_back(b.handle);
         }
         if (!paper_roots.empty()) {
-            model_only.reserve(entities.size());
+
+            bool any_excluded = false;
             for (const auto& e : entities) {
-                if (e.ent_mode == 1) continue;
+                if (e.ent_mode == 1) { any_excluded = true; break; }
                 if (e.owner_handle != 0 &&
                     std::find(paper_roots.begin(), paper_roots.end(), e.owner_handle) !=
-                        paper_roots.end())
-                    continue;
-                model_only.push_back(e);
+                        paper_roots.end()) {
+                    any_excluded = true;
+                    break;
+                }
             }
-            entities = model_only;
+            if (any_excluded) {
+                model_only.reserve(entities.size());
+                for (const auto& e : entities) {
+                    if (e.ent_mode == 1) continue;
+                    if (e.owner_handle != 0 &&
+                        std::find(paper_roots.begin(), paper_roots.end(), e.owner_handle) !=
+                            paper_roots.end())
+                        continue;
+                    model_only.push_back(e);
+                }
+                entities = model_only;
+            }
         }
     }
     std::vector<EntityInfo> render_entities;
@@ -444,6 +562,8 @@ SvgShape SvgShapeOf(const EntityInfo& e) noexcept {
         return SvgShape::kPolyline;
 
     if (t == "Region" || t == "Solid3d" || t == "Body") return SvgShape::kSkip;
+
+    if (t == "Mesh") return SvgShape::kPolyline;
     if (t == "Hatch") return SvgShape::kHatch;
     if (t == "Solid" || t == "Trace" || t == "3dFace") return SvgShape::kPolygon;
     if (t == "Text" || t == "MText" || t == "Attrib") return SvgShape::kText;
@@ -481,14 +601,15 @@ std::string RenderSvgFromEntitiesImpl(std::span<const EntityInfo> entities,
     out = SvgRenderStats{};
     out.entities_seen = entities.size();
 
-    SvgDevice dev;
-    dev.SetDarkBackground(dark);
-    dev.SetPointMarker(dwg::rendering::PointMarkerFromPdmode(pdmode));
-    RenderListToDevice(entities, blocks, dev, out, only_layers, only_colors, hidden_layers,
+    dwg::rendering::RenderOptions options;
+    options.dark = dark;
+    options.point_mode = pdmode;
+    auto dev = dwg::rendering::CreateSvgDevice(options);
+    RenderListToDevice(entities, blocks, *dev, out, only_layers, only_colors, hidden_layers,
                        dark, pdmode, owner_roots, owner_roots_exclude, layer_plan, acad_extents,
                        hidden_handles, draw_order, point_size);
-    out.elements = dev.ElementCount();
-    return dev.Result();
+    out.elements = dev->ElementCount();
+    return dev->Result();
 }
 
 void RenderListToDevice(std::span<const EntityInfo> entities,

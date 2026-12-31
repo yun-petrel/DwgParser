@@ -34,6 +34,7 @@
 #include "dwg/core/objects/object_stream_edit.hpp"
 #include "dwg/core/objects/point_geometry_codec.hpp"
 #include "dwg/core/objects/polyline2d_geometry_codec.hpp"
+#include "dwg/core/objects/solid_geometry_codec.hpp"
 #include "dwg/core/objects/table_geometry_codec.hpp"
 #include "dwg/core/objects/text_geometry_codec.hpp"
 #include "dwg/core/objects/viewport_geometry_codec.hpp"
@@ -236,15 +237,47 @@ bool ApplyScalar(const dwg::core::objects::GeometryEditView& view, EditField f, 
             return false;
         case EditField::kAlignmentX:
             if (view.text) {
-                if ((view.text->data_flags & 2u) != 0u) return false;
+
+                view.text->data_flags = static_cast<std::uint8_t>(view.text->data_flags & ~0x02u);
                 view.text->alignment_x = v;
                 return true;
             }
             return false;
         case EditField::kAlignmentY:
             if (view.text) {
-                if ((view.text->data_flags & 2u) != 0u) return false;
+                view.text->data_flags = static_cast<std::uint8_t>(view.text->data_flags & ~0x02u);
                 view.text->alignment_y = v;
+                return true;
+            }
+            return false;
+        case EditField::kJustify:
+            if (view.text) {
+
+                if (!std::isfinite(v) || v != std::floor(v) || v < 0.0 || v > 23.0)
+                    return false;
+                const int code = static_cast<int>(v);
+                const int vert = code / 6;
+                const int horiz = code % 6;
+                if (vert > 3 || (vert > 0 && horiz > 2)) return false;
+                view.text->halign = static_cast<std::int16_t>(horiz);
+                view.text->valign = static_cast<std::int16_t>(vert);
+
+                view.text->data_flags =
+                    static_cast<std::uint8_t>(view.text->data_flags & ~(0x40u | 0x80u));
+                if (horiz != 0 || vert != 0) {
+
+                    view.text->data_flags =
+                        static_cast<std::uint8_t>(view.text->data_flags & ~0x02u);
+                }
+                return true;
+            }
+            return false;
+        case EditField::kAttachment:
+            if (view.mtext) {
+
+                if (!std::isfinite(v) || v != std::floor(v) || v < 1.0 || v > 9.0)
+                    return false;
+                view.mtext->attachment = static_cast<std::int16_t>(v);
                 return true;
             }
             return false;
@@ -322,6 +355,15 @@ bool ApplyScalar(const dwg::core::objects::GeometryEditView& view, EditField f, 
         case EditField::kDataHeight:
             if (view.table == nullptr) return false;
             return ApplyThinTableScalar(*view.table, 0x0400000u, &view.table->thin.data_h, v);
+
+        case EditField::kCorner0X: if (view.solid) { view.solid->corners[0].x = v; return true; } return false;
+        case EditField::kCorner0Y: if (view.solid) { view.solid->corners[0].y = v; return true; } return false;
+        case EditField::kCorner1X: if (view.solid) { view.solid->corners[1].x = v; return true; } return false;
+        case EditField::kCorner1Y: if (view.solid) { view.solid->corners[1].y = v; return true; } return false;
+        case EditField::kCorner2X: if (view.solid) { view.solid->corners[2].x = v; return true; } return false;
+        case EditField::kCorner2Y: if (view.solid) { view.solid->corners[2].y = v; return true; } return false;
+        case EditField::kCorner3X: if (view.solid) { view.solid->corners[3].x = v; return true; } return false;
+        case EditField::kCorner3Y: if (view.solid) { view.solid->corners[3].y = v; return true; } return false;
 
         case EditField::kFieldLength:
 

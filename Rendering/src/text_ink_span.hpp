@@ -31,6 +31,11 @@
 
 namespace dwg::rendering::detail {
 
+inline void MirrorByGenerationFlags(double& lx, double& ly, std::int16_t flags) noexcept {
+    if ((flags & 2) != 0) lx = -lx;
+    if ((flags & 4) != 0) ly = -ly;
+}
+
 struct InkSpan {
     bool has = false;
     double lo = 0.0;

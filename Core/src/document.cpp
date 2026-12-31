@@ -48,6 +48,8 @@ void DecodeHeaderVarsInto(Document& doc, const format::Section* section,
             if (it != bag.end())
                 if (const auto* h = std::get_if<format::HvHandle>(&it->second))
                     hv.dimstyle_handle = h->value;
+
+            doc.SetHeaderVarBag(bag);
         } catch (const io::BitStreamError& ex) {
 
             diags.Warn(std::string("头部变量全量解码失败；DIMSTYLE 句柄保持 0：") + ex.what());

@@ -48,6 +48,8 @@ struct MLeaderLine {
     std::optional<MLeaderColor> color;
 
     EntityHandle ltype_handle = 0;
+
+    EntityHandle arrow_handle = 0;
 };
 
 struct MLeaderNode {

@@ -18,6 +18,7 @@
 #include "dwg/core/model/entities/leader.hpp"
 #include "dwg/core/model/entities/line.hpp"
 #include "dwg/core/model/entities/lw_polyline.hpp"
+#include "dwg/core/model/entities/mesh.hpp"
 #include "dwg/core/model/entities/mleader.hpp"
 #include "dwg/core/model/entities/mline.hpp"
 #include "dwg/core/model/entities/modeler_geometry_entity.hpp"
@@ -341,6 +342,9 @@ void EntityInfoBuilder::Visit(const dwg::core::Vertex2d& v) {
     info_.center = Point{p.x, p.y, p.z};
 
     info_.bulges = {v.Bulge()};
+
+    info_.vertex_start_widths = {v.StartWidth()};
+    info_.vertex_end_widths = {v.EndWidth()};
 }
 
 void EntityInfoBuilder::Visit(const dwg::core::Vertex3d& v) {
@@ -375,6 +379,17 @@ void EntityInfoBuilder::Visit(const dwg::core::Spline& v) {
         const auto et = v.EndTangent();
         info_.spline_end_tangent = Point{et.x, et.y, et.z};
         info_.spline_fit_tol = v.FitTolerance();
+
+        std::vector<dwg::core::Vec3> fit_ctrl;
+        std::vector<double> fit_knots;
+        if (v.FitCurveControlPoints(&fit_ctrl, &fit_knots)) {
+            info_.spline_degree = 3;
+            info_.spline_knots = std::move(fit_knots);
+            for (const auto& p : fit_ctrl) {
+                info_.spline_ctrl_x.push_back(p.x);
+                info_.spline_ctrl_y.push_back(p.y);
+            }
+        }
     }
 }
 
@@ -425,6 +440,30 @@ void EntityInfoBuilder::Visit(const dwg::core::Face3d& v) {
     }
     info_.corner_z_is_zero = v.CornerZIsZero();
     info_.face_invis_flags = v.InvisFlags();
+}
+
+void EntityInfoBuilder::Visit(const dwg::core::Mesh& v) {
+
+    const auto& verts = v.Vertices();
+    const auto emit = [&](std::uint32_t from, std::uint32_t to) {
+        if (from >= verts.size() || to >= verts.size()) return;
+        const auto& a = verts[from];
+        const auto& b = verts[to];
+        info_.vertices.push_back(Point{a.x, a.y, a.z});
+        info_.vertices.push_back(Point{b.x, b.y, b.z});
+    };
+    if (!v.Edges().empty()) {
+        for (const auto& e : v.Edges()) emit(e.from, e.to);
+        return;
+    }
+    const auto& fl = v.FaceList();
+    for (std::size_t i = 0; i < fl.size();) {
+        const std::size_t n = fl[i];
+        ++i;
+        if (n < 2 || i + n > fl.size()) break;
+        for (std::size_t j = 0; j < n; ++j) emit(fl[i + j], fl[i + (j + 1) % n]);
+        i += n;
+    }
 }
 
 void EntityInfoBuilder::Visit(const dwg::core::InfiniteLineBase& v) {
@@ -489,6 +528,9 @@ void TableObjectInfoBuilder::Visit(const dwg::core::LayerRecordObject& v) {
     info_.name = v.Name();
     info_.has_color = v.HasColor();
     info_.color = v.Color();
+
+    info_.true_color = v.TrueColor();
+    info_.has_true_color = ((info_.true_color >> 24) & 0xFFu) == 0xC2u;
     info_.dxf70 = v.Dxf70();
     info_.frozen = v.Frozen();
     info_.off = v.Off();

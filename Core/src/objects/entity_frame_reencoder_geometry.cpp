@@ -214,7 +214,9 @@ bool ReencodeEntityGeometryFrame(const GeometryFrameInput& in, GeometryFrameOutc
         case kTypeTrace: {
             SolidGeometry g;
             if (!TryParseSolidGeometry(gr, &g)) break;
-            const auto st = ApplyEditUnviewed(edits, own_handle, type_code, &why);
+            GeometryEditView view;
+            view.solid = &g;
+            const auto st = ApplyEdit(edits, own_handle, type_code, view, &why);
             if (st == GeometryEditStatus::kRejected) {
                 diags.Warn("帧重编码: 改值被拒（h=0x" + Hex64(own_handle) + "，t=" +
                            std::to_string(type_code) + "）：" + why);

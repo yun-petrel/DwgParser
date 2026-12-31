@@ -54,6 +54,8 @@ void EntityInfoBuilder::Visit(const dwg::core::TextBase& v) {
 
     info_.horiz_mode = hm;
     info_.vert_mode = v.VertMode();
+
+    info_.text_generation_flags = v.GenerationFlags();
     if (const auto* a = dynamic_cast<const dwg::core::Attrib*>(&v)) {
         info_.attrib_tag = a->Tag();
         info_.attrib_flags = a->Flags();
@@ -268,6 +270,12 @@ void EntityInfoBuilder::Visit(const dwg::core::MLeader& v) {
                 const auto lt = ltypes_.find(line.ltype_handle);
                 if (lt != ltypes_.end()) lo.ltype_name = lt->second->Name();
             }
+
+            lo.arrow_handle = line.arrow_handle;
+            if (line.arrow_handle != 0) {
+                const auto bn = block_names_.find(line.arrow_handle);
+                if (bn != block_names_.end()) lo.arrow_name = bn->second;
+            }
             out.lines.push_back(std::move(lo));
         }
         out.has_landing = node.has_last_leader_line_point;
@@ -437,13 +445,11 @@ void EntityInfoBuilder::Visit(const dwg::core::DimensionBase& v) {
         info_.dimclrt = d.dimclrt;
     }
 
-    auto override_of = [&](std::initializer_list<std::int16_t> codes, double& out) {
-        for (const auto code : codes) {
-            for (const auto& [c, value] : v.DimStyleOverrides()) {
-                if (c == code) {
-                    out = value;
-                    return true;
-                }
+    auto override_of = [&](std::int16_t code, double& out) {
+        for (const auto& [c, value] : v.DimStyleOverrides()) {
+            if (c == code) {
+                out = value;
+                return true;
             }
         }
         return false;
@@ -456,11 +462,11 @@ void EntityInfoBuilder::Visit(const dwg::core::DimensionBase& v) {
     double ov_value = 0.0;
     double dimtxt_override = 0.0;
     bool has_dimtxt_override = false;
-    if (override_of({141, 41}, ov_value)) info_.dim_asz = ov_value * scale;
-    if (override_of({142, 42}, ov_value)) info_.dim_exo = ov_value * scale;
-    if (override_of({144, 44}, ov_value)) info_.dim_exe = ov_value * scale;
-    if (override_of({147}, ov_value)) info_.dim_gap = ov_value * scale;
-    if (override_of({140}, ov_value)) {
+    if (override_of(41, ov_value)) info_.dim_asz = ov_value * scale;
+    if (override_of(42, ov_value)) info_.dim_exo = ov_value * scale;
+    if (override_of(44, ov_value)) info_.dim_exe = ov_value * scale;
+    if (override_of(147, ov_value)) info_.dim_gap = ov_value * scale;
+    if (override_of(140, ov_value)) {
         dimtxt_override = ov_value;
         has_dimtxt_override = true;
     }

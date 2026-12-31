@@ -623,9 +623,12 @@ void WriteEntityJson(std::ostringstream& os, const dwg::api::EntityInfo& e) {
             os << ", \"linetypeHandle\": \"" << std::hex << e.linetype_handle << std::dec
                << std::nouppercase << '"';
         os << ", \"vertexStartWidths\": ";
-        NumArray(os, e.vertex_start_widths);
+
+        if (e.type == "Vertex2D") os << "[]";
+        else NumArray(os, e.vertex_start_widths);
         os << ", \"vertexEndWidths\": ";
-        NumArray(os, e.vertex_end_widths);
+        if (e.type == "Vertex2D") os << "[]";
+        else NumArray(os, e.vertex_end_widths);
 
         const bool points_from_vertices = e.type == "LwPolyline" || e.type == "Leader" ||
                                           e.type == "Mline" || e.type == "Hatch" ||
@@ -783,7 +786,7 @@ void WriteEntityJson(std::ostringstream& os, const dwg::api::EntityInfo& e) {
         }
         os << ", \"bulges\": ";
 
-        if (e.type == "Vertex2D") os << "[]";
+        if (e.type == "Vertex2D" || e.type == "Polyline2D") os << "[]";
         else NumArray(os, e.bulges);
         os << ", \"corners\": ";
         PointArray2(os, e.corners);

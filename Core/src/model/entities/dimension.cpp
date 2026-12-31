@@ -113,6 +113,15 @@ EditStatus DimensionBase::Apply(const edit::EditCommand& command) {
     }
     if (command.kind != K::kSetScalar) return Entity::Apply(command);
     if (command.key == "textRotation") { SetTextRotation(command.scalar); return EditStatus::Success(); }
+
+    if (command.key == "dimRotation") {
+        if (!std::isfinite(command.scalar)) return EditStatus::Fail("尺寸线角度须为有限数");
+        auto* lin = dynamic_cast<DimensionLinear*>(this);
+        if (lin == nullptr) return EditStatus::Fail("该标注子型没有尺寸线角度槽");
+        lin->SetDimRotation(command.scalar);
+        MarkModelEdited();
+        return EditStatus::Success();
+    }
     if (command.key == "textFlags") {
         if (command.scalar < 0.0 || command.scalar > 255.0)
             return EditStatus::Fail("文字标志必须在 0..255");
@@ -122,12 +131,104 @@ EditStatus DimensionBase::Apply(const edit::EditCommand& command) {
     if (command.key == "attachment") { SetAttachment(static_cast<std::int16_t>(command.scalar)); return EditStatus::Success(); }
     if (command.key == "elevation") { SetElevation(command.scalar); return EditStatus::Success(); }
 
+    {
+        auto store_override = [this](std::int16_t code, double value) {
+            auto pairs = dim_style_overrides_;
+            bool replaced = false;
+            for (auto& kv : pairs) {
+                if (kv.first == code) {
+                    kv.second = value;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) pairs.emplace_back(code, value);
+            SetDimStyleOverrides(std::move(pairs));
+        };
+
+        if (command.key == "dimArrowSize") {
+            if (!std::isfinite(command.scalar) || command.scalar <= 0.0)
+                return EditStatus::Fail("箭头大小必须为正有限值");
+            store_override(41, command.scalar);
+            return EditStatus::Success();
+        }
+        if (command.key == "dimExtOffset") {
+            if (!std::isfinite(command.scalar) || command.scalar < 0.0)
+                return EditStatus::Fail("尺寸界线偏移必须为非负有限值");
+            store_override(42, command.scalar);
+            return EditStatus::Success();
+        }
+        if (command.key == "dimExtExtend") {
+            if (!std::isfinite(command.scalar) || command.scalar < 0.0)
+                return EditStatus::Fail("尺寸界线范围必须为非负有限值");
+            store_override(44, command.scalar);
+            return EditStatus::Success();
+        }
+        if (command.key == "dimTextHeight") {
+            if (!std::isfinite(command.scalar) || command.scalar <= 0.0)
+                return EditStatus::Fail("文字高度必须为正有限值");
+            store_override(140, command.scalar);
+            return EditStatus::Success();
+        }
+        if (command.key == "dimTextOffset") {
+            if (!std::isfinite(command.scalar) || command.scalar < 0.0)
+                return EditStatus::Fail("文字偏移必须为非负有限值");
+            store_override(147, command.scalar);
+            return EditStatus::Success();
+        }
+    }
+
     if (command.key == "measurement")
         return EditStatus::Fail("测量值是派生量，须改定义点（不能直接写）");
     return EditStatus::Fail("DIMENSION 不认识数值键: " + command.key);
 }
 
+bool DimensionBase::LinearDimFrame(Vec3& dim_start, Vec3& dir) const {
+    if ((subtype_ != DimSubtype::kLinear && subtype_ != DimSubtype::kAligned) ||
+        points_.size() < 3)
+        return false;
+    const Vec3& p0 = points_[0];
+    const Vec3& p1 = points_[1];
+    const Vec3& pd = points_[2];
+    double dx = 1.0;
+    double dy = 0.0;
+    if (subtype_ == DimSubtype::kLinear) {
+
+        const double a = DimLineRotation();
+        dx = std::cos(a);
+        dy = std::sin(a);
+    } else {
+        dx = p1.x - p0.x;
+        dy = p1.y - p0.y;
+        const double len = std::sqrt(dx * dx + dy * dy);
+        if (len > 1e-12) {
+            dx /= len;
+            dy /= len;
+        } else {
+            dx = 1.0;
+            dy = 0.0;
+        }
+    }
+
+    const double t = (p0.x - pd.x) * dx + (p0.y - pd.y) * dy;
+    dim_start = Vec3{pd.x + dx * t, pd.y + dy * t, pd.z};
+    dir = Vec3{dx, dy, 0.0};
+    return true;
+}
+
 std::vector<Grip> DimensionBase::Grips() const {
+
+    Vec3 dim_start{};
+    Vec3 dir{};
+    if (LinearDimFrame(dim_start, dir)) {
+        return {
+            Grip{0u, points_[0], "defPoint[0]"},
+            Grip{1u, points_[1], "defPoint[1]"},
+            Grip{2u, dim_start, "dimLineStart"},
+            Grip{3u, points_[2], "defPoint[2]"},
+            Grip{4u, Vec3{text_mid.x, text_mid.y, elevation_}, "textMid"},
+        };
+    }
 
     std::vector<Grip> grips;
     grips.reserve(points_.size() + 1);
@@ -141,6 +242,35 @@ std::vector<Grip> DimensionBase::Grips() const {
 }
 
 EditStatus DimensionBase::MoveGrip(std::uint32_t index, const Vec3& to) {
+    Vec3 dim_start{};
+    Vec3 dir{};
+    if (LinearDimFrame(dim_start, dir)) {
+        if (index == 0u || index == 1u) {
+            points_[index] = to;
+            MarkModelEdited();
+            return EditStatus::Success();
+        }
+        if (index == 2u) {
+
+            const double px = -dir.y;
+            const double py = dir.x;
+            const double delta = (to.x - dim_start.x) * px + (to.y - dim_start.y) * py;
+            points_[2] = Vec3{points_[2].x + px * delta, points_[2].y + py * delta, points_[2].z};
+            MarkModelEdited();
+            return EditStatus::Success();
+        }
+        if (index == 3u) {
+            points_[2] = to;
+            MarkModelEdited();
+            return EditStatus::Success();
+        }
+        if (index == 4u) {
+            SetTextMid(Vec2{to.x, to.y});
+            SetElevation(to.z);
+            return EditStatus::Success();
+        }
+        return EditStatus::Fail("DIMENSION 把子序号越界（共 5 枚）");
+    }
     if (index < points_.size()) {
         points_[index] = to;
         MarkModelEdited();

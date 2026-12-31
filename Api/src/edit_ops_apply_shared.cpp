@@ -1,6 +1,7 @@
 #include "edit_ops_apply_internal.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 
@@ -23,6 +24,71 @@
 namespace dwg::api {
 
 namespace core = dwg::core;
+
+namespace {
+
+bool AttrAsciiIEqual(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const unsigned char ca = static_cast<unsigned char>(a[i]);
+        const unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb)) return false;
+    }
+    return true;
+}
+
+bool AttrLookupNameCI(const std::map<std::string, std::uint64_t>& table, const std::string& name,
+                      std::uint64_t* out) {
+    const auto exact = table.find(name);
+    if (exact != table.end()) {
+        *out = exact->second;
+        return true;
+    }
+    for (const auto& [key, value] : table) {
+        if (AttrAsciiIEqual(key, name)) {
+            *out = value;
+            return true;
+        }
+    }
+    return false;
+}
+
+}
+
+std::string ResolveAddEntityAttrs(const core::objects::EditOp& op,
+                                  const std::map<std::string, std::uint64_t>& ltype_by_name,
+                                  core::objects::FrameContext* ctx) {
+
+    if (!op.linetype_name.empty()) {
+        const std::string& name = op.linetype_name;
+        if (AttrAsciiIEqual(name, "ByLayer")) {
+            ctx->ltype_flags = 0;
+            ctx->ltype_handle = 0;
+        } else if (AttrAsciiIEqual(name, "ByBlock")) {
+            ctx->ltype_flags = 1;
+            ctx->ltype_handle = 0;
+        } else if (AttrAsciiIEqual(name, "Continuous")) {
+            ctx->ltype_flags = 2;
+            ctx->ltype_handle = 0;
+        } else {
+            std::uint64_t lt = 0;
+            if (!AttrLookupNameCI(ltype_by_name, name, &lt)) {
+                return "线型名「" + name + "」不在本图 LTYPE 表";
+            }
+            ctx->ltype_flags = 3;
+            ctx->ltype_handle = lt;
+        }
+    }
+
+    if (op.line_weight_raw >= 0) {
+        const int lw = op.line_weight_raw;
+        if (!((lw >= 0 && lw <= 23) || lw == 29 || lw == 30 || lw == 31)) {
+            return "lineweight 须为 0..23（0.00..2.11mm）或 29=ByLayer / 30=ByBlock / 31=Default 的整数";
+        }
+        ctx->line_weight_raw = static_cast<std::int16_t>(lw);
+    }
+    return {};
+}
 
 using path_io::ReadWhole;
 using path_io::WriteWhole;
@@ -82,13 +148,23 @@ OpFlags ClassifyOps(const std::vector<EditOp>& ops, std::vector<OpOutcome>* outc
             case kinds::kSetTableStyle:
                 f.has_attr = true;
                 break;
+
+            case kinds::kRenameLayer:
+            case kinds::kRenameTextStyle:
+            case kinds::kRenameDimStyle:
+            case kinds::kRenameTableStyle:
+            case kinds::kRenameBlock:
+            case kinds::kRenameLinetype:
+                f.has_rename = true;
+                break;
             case kinds::kAddLayer:
-                f.any_unsupported = true;
-                o.status = OpOutcome::Status::kRejected;
-                o.applied = false;
-                o.reason =
-                    "addLayer 暂未实现：向对象流新增 LAYER 记录并扩容 LAYER_CONTROL 条目"
-                    "向量不在本刀射程（契约已认领，具名拒）";
+                f.has_add_layer = true;
+                break;
+            case kinds::kDeleteLayer:
+                f.has_delete_layer = true;
+                break;
+            case kinds::kDeleteBlock:
+                f.has_delete_block = true;
                 break;
             case kinds::kTransplantTable:
                 f.has_transplant = true;
@@ -302,6 +378,27 @@ core::objects::EditOp ToCore(const EditOp& op) {
             c.kind = core::objects::EditOp::Kind::kSetLayerLinetype;
             break;
         case K::kAddLayer: c.kind = core::objects::EditOp::Kind::kAddLayer; break;
+
+        case K::kRenameLayer:
+            c.kind = core::objects::EditOp::Kind::kRenameLayer;
+            break;
+        case K::kRenameTextStyle:
+            c.kind = core::objects::EditOp::Kind::kRenameTextStyle;
+            break;
+        case K::kRenameDimStyle:
+            c.kind = core::objects::EditOp::Kind::kRenameDimStyle;
+            break;
+        case K::kRenameTableStyle:
+            c.kind = core::objects::EditOp::Kind::kRenameTableStyle;
+            break;
+        case K::kRenameBlock:
+            c.kind = core::objects::EditOp::Kind::kRenameBlock;
+            break;
+        case K::kRenameLinetype:
+            c.kind = core::objects::EditOp::Kind::kRenameLinetype;
+            break;
+        case K::kDeleteLayer: c.kind = core::objects::EditOp::Kind::kDeleteLayer; break;
+        case K::kDeleteBlock: c.kind = core::objects::EditOp::Kind::kDeleteBlock; break;
     }
     c.target = op.target;
     c.x1 = op.x1; c.y1 = op.y1; c.z1 = op.z1;
@@ -328,6 +425,9 @@ core::objects::EditOp ToCore(const EditOp& op) {
     c.color = op.color;
     c.at_handle = op.at_handle;
     c.layer_name = op.layer_name;
+
+    c.line_weight_raw = op.line_weight_raw;
+    c.linetype_name = op.linetype_name;
     c.x3 = op.x3; c.y3 = op.y3;
     c.x4 = op.x4; c.y4 = op.y4;
     c.poly_xs = op.poly_xs;
@@ -366,6 +466,8 @@ core::objects::EditOp ToCore(const EditOp& op) {
     c.text_x = op.text_x;
     c.text_y = op.text_y;
     c.measurement = op.measurement;
+    c.dim_rotation = op.dim_rotation;
+    c.dim_text_rotation = op.dim_text_rotation;
     c.style_overrides = op.style_overrides;
 
     c.dim_block_items.reserve(op.dim_block_items.size());
@@ -445,6 +547,8 @@ core::objects::EditOp ToCore(const EditOp& op) {
     c.margin = op.margin;
     c.layout_name = op.layout_name;
     c.new_layout_name = op.new_layout_name;
+    c.rename_old_name = op.rename_old_name;
+    c.rename_new_name = op.rename_new_name;
 
     c.block_header_handle = op.block_header_handle;
     c.scale = op.scale;

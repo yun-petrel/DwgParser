@@ -52,6 +52,16 @@ const char* EditOpName(EditOp::Kind kind) noexcept {
         case EditOp::Kind::kSetLayerColor: return "setLayerColor";
         case EditOp::Kind::kSetLayerLinetype: return "setLayerLinetype";
         case EditOp::Kind::kAddLayer: return "addLayer";
+
+        case EditOp::Kind::kRenameLayer: return "renameLayer";
+        case EditOp::Kind::kRenameTextStyle: return "renameTextStyle";
+        case EditOp::Kind::kRenameDimStyle: return "renameDimStyle";
+        case EditOp::Kind::kRenameTableStyle: return "renameTableStyle";
+        case EditOp::Kind::kRenameBlock: return "renameBlock";
+        case EditOp::Kind::kRenameLinetype: return "renameLinetype";
+
+        case EditOp::Kind::kDeleteLayer: return "deleteLayer";
+        case EditOp::Kind::kDeleteBlock: return "deleteBlock";
     }
     return "unknown";
 }

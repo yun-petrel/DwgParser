@@ -165,6 +165,7 @@ target_sources(dwg_rendering PRIVATE
     src/viewport.cpp
     src/lineweight.cpp
     src/dash_sampler.cpp
+    src/device_factory.cpp
     src/svg_device.cpp
     src/raster_device.cpp
     src/pixel_buffer.cpp
@@ -177,6 +178,7 @@ target_sources(dwg_rendering PRIVATE
     src/mtext_layout.cpp
     src/mtext_wrap.cpp
     src/text_layout.cpp
+    src/text_engine.cpp
     src/text_ink_box.cpp
     src/shx_font.cpp
     src/extension_fonts.cpp

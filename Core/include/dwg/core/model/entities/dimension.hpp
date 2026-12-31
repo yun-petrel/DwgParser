@@ -145,6 +145,8 @@ protected:
 
     [[nodiscard]] Box3 GeometryBounds() const;
 
+    [[nodiscard]] bool LinearDimFrame(Vec3& dim_start, Vec3& dir) const;
+
 private:
     DimSubtype subtype_ = DimSubtype::kLinear;
     Vec2 text_mid{};

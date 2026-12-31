@@ -23,6 +23,7 @@
 #include "dwg/rendering/text_layout.hpp"
 #include "dwg/rendering/lineweight.hpp"
 #include "mtext_run_style.hpp"
+#include "text_engine.hpp"
 #include "text_ink_span.hpp"
 
 namespace dwg::rendering {
@@ -94,7 +95,7 @@ RasterDevice::RasterDevice(int width, int height)
 }
 
 void RasterDevice::SetDarkBackground(bool dark) noexcept {
-    dark_ = dark;
+    DeviceBase::SetDarkBackground(dark);
 
     if (dark) {
         paper_rgb_ = 0x1E1E1Eu;
@@ -441,43 +442,62 @@ void RasterDevice::FillRingsAA(std::span<const std::vector<Pt>* const> rings,
 
     double lo_y = std::numeric_limits<double>::infinity();
     double hi_y = -std::numeric_limits<double>::infinity();
+
+    double lo_x = std::numeric_limits<double>::infinity();
+    double hi_x = -std::numeric_limits<double>::infinity();
     for (const auto* ring : rings) {
         if (ring->size() < 3) continue;
         for (const auto& p : *ring) {
             lo_y = std::min(lo_y, p.y);
             hi_y = std::max(hi_y, p.y);
+            lo_x = std::min(lo_x, p.x);
+            hi_x = std::max(hi_x, p.x);
         }
     }
     if (!(lo_y <= hi_y)) return;
 
     const int y0 = std::max(clip_.min_y, static_cast<int>(std::floor(lo_y)));
     const int y1 = std::min(clip_.max_y, static_cast<int>(std::ceil(hi_y)));
-    const int x_lo = std::max(clip_.min_x, 0);
-    const int x_hi = std::min(clip_.max_x, width_ - 1);
+    const int x_lo =
+        std::max(std::max(clip_.min_x, 0), static_cast<int>(std::floor(lo_x)));
+    const int x_hi =
+        std::min(std::min(clip_.max_x, width_ - 1), static_cast<int>(std::ceil(hi_x)));
     if (x_lo > x_hi) return;
 
-    std::vector<double> coverage(static_cast<std::size_t>(width_), 0.0);
+    std::vector<double> coverage(static_cast<std::size_t>(x_hi - x_lo + 1), 0.0);
     struct Crossing {
         double x;
         int dir;
     };
     std::vector<Crossing> xs;
+
+    struct Edge {
+        double ax, ay, bx, by;
+        double lo, hi;
+        int dir;
+    };
+    std::vector<Edge> edges;
+    for (const auto* ring : rings) {
+        if (ring->size() < 3) continue;
+        const auto& r = *ring;
+        for (std::size_t i = 0; i < r.size(); ++i) {
+            const auto& a = r[i];
+            const auto& b = r[(i + 1u) % r.size()];
+            const double lo = std::min(a.y, b.y);
+            const double hi = std::max(a.y, b.y);
+            if (!(lo < hi)) continue;
+            edges.push_back({a.x, a.y, b.x, b.y, lo, hi, b.y > a.y ? 1 : -1});
+        }
+    }
     for (int y = y0; y <= y1; ++y) {
-        std::fill(coverage.begin() + x_lo, coverage.begin() + x_hi + 1, 0.0);
+        std::fill(coverage.begin(), coverage.end(), 0.0);
         for (int j = 0; j < 4; ++j) {
             const double sy = y + (static_cast<double>(j) + 0.5) * 0.25;
             xs.clear();
-            for (const auto* ring : rings) {
-                if (ring->size() < 3) continue;
-                const auto& r = *ring;
-                for (std::size_t i = 0; i < r.size(); ++i) {
-                    const auto& a = r[i];
-                    const auto& b = r[(i + 1u) % r.size()];
-                    if ((a.y <= sy && b.y > sy) || (b.y <= sy && a.y > sy)) {
-                        const double t = (sy - a.y) / (b.y - a.y);
-                        xs.push_back({a.x + t * (b.x - a.x), b.y > a.y ? 1 : -1});
-                    }
-                }
+            for (const auto& e : edges) {
+                if (e.lo > sy || e.hi <= sy) continue;
+                const double t = (sy - e.ay) / (e.by - e.ay);
+                xs.push_back({e.ax + t * (e.bx - e.ax), e.dir});
             }
             if (xs.size() < 2) continue;
             std::sort(xs.begin(), xs.end(),
@@ -499,13 +519,14 @@ void RasterDevice::FillRingsAA(std::span<const std::vector<Pt>* const> rings,
                     for (int x = ix0; x <= ix1; ++x) {
                         const double l = std::max(a, static_cast<double>(x));
                         const double r = std::min(b, static_cast<double>(x + 1));
-                        if (r > l) coverage[static_cast<std::size_t>(x)] += (r - l) * 0.25;
+                        if (r > l)
+                            coverage[static_cast<std::size_t>(x - x_lo)] += (r - l) * 0.25;
                     }
                 }
             }
         }
         for (int x = x_lo; x <= x_hi; ++x) {
-            const double cov = std::min(1.0, coverage[static_cast<std::size_t>(x)]);
+            const double cov = std::min(1.0, coverage[static_cast<std::size_t>(x - x_lo)]);
             if (cov > 1e-6) Blend(x, y, color, cov);
         }
     }
@@ -587,8 +608,6 @@ void RasterDevice::DrawCircle(const dwg::core::Vec2& center, double radius,
     }
     DrawArc(center, radius, 0.0, kTwoPi, stroke);
 }
-
-void RasterDevice::SetPointMarker(PointMarker marker) noexcept { point_marker_ = marker; }
 
 void RasterDevice::DrawPointMarker(const dwg::core::Vec2& center, const StrokeStyle& stroke,
                                    const FillStyle& fill, double radius_world) {
@@ -838,6 +857,9 @@ void RasterDevice::DrawText(const TextRequest& request) {
     TextRequest text = request;
     text.text = MTextWrap::Apply(text);
 
+    if (text.mirrored_x) text.generation_flags |= 2;
+    if (text.mirrored_y) text.generation_flags |= 4;
+
     const bool has_codes = text.text.find('\\') != std::string::npos ||
                            text.text.find("%%") != std::string::npos;
     if (!has_codes) {
@@ -855,21 +877,8 @@ void RasterDevice::DrawText(const TextRequest& request) {
 
 void RasterDevice::DrawTextLegacy(const TextRequest& text) {
 
-    const ShxTextBackend shx_backend(text.main_font, text.big_font, text.width_factor,
-                                     text.oblique_angle);
-    const bool has_shx = text.main_font != nullptr || text.big_font != nullptr;
-
-    std::unique_ptr<TtfFallbackTextBackend> ttf_backend;
-    if (text.ttf_font != nullptr) {
-
-        ttf_backend = MakeTtfFallbackBackend(text.ttf_font, text.ttf_cjk_font, text.width_factor,
-                                             false, text.oblique_angle);
-    }
-
-    const TextBackend& backend = ttf_backend != nullptr
-                                     ? static_cast<const TextBackend&>(*ttf_backend)
-                                     : (has_shx ? static_cast<const TextBackend&>(shx_backend)
-                                                : *this->text_);
+    auto sel = detail::SelectLegacyTextBackend(text, *this->text_);
+    const TextBackend& backend = *sel.backend;
     const std::uint32_t color = text.color == 0 ? default_ink_ : (text.color & 0xFFFFFFu);
     const auto anchor = ToOutput(text.anchor);
     const double height = transform_.ApplyLength(text.height > 0.0 ? text.height : 1.0);
@@ -882,24 +891,21 @@ void RasterDevice::DrawTextLegacy(const TextRequest& text) {
     const double text_half = std::max(
         StrokeHalfWidth(text_stroke), std::clamp(height * 0.012, 0.5, 0.9));
 
-    const TextLayout lay = LayoutText(text, height);
-    for (std::size_t li = 0; li < lay.lines.size(); ++li) {
-        const std::string& ln = lay.lines[li];
-        if (lay.BlankLine(li)) continue;
-        const double line_width = backend.MeasureWidth(ln, height);
-        double cursor = LineCursor(text.horizontal_align, line_width);
-        if (text.align_horizontal_to_ink) {
+    const detail::LegacyTextPlan plan = detail::BuildLegacyTextPlan(text, height, backend);
+    for (const auto& line : plan.lines) {
+        if (line.blank) continue;
+        const std::string& ln = line.text;
+        const double line_width = line.width;
+        double cursor = line.cursor;
+        const double baseline = line.baseline;
 
-            cursor = InkAlignCursor(MeasureInkSpan(backend, ln, height), text.horizontal_align,
-                                    line_width);
-        }
-        const double baseline = -lay.Baseline(li);
-
-        auto map = [&](double gx, double gy) {
-            const double ox = gx + cursor;
-            const double oy = -gy + baseline;
-            return Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs};
+        auto to_point = [&](double lx, double ly) {
+            detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+            const double oy = -ly + baseline;
+            return Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs};
         };
+        auto map = [&](double gx, double gy) { return to_point(gx + cursor, gy); };
+        const double start_cursor = cursor;
 
         std::size_t i = 0;
         while (i < ln.size()) {
@@ -925,7 +931,7 @@ void RasterDevice::DrawTextLegacy(const TextRequest& text) {
                 len = 4;
             }
             const GlyphOutline glyph = backend.GetGlyph(cp, height);
-            if (ttf_backend != nullptr || glyph.filled) {
+            if (sel.ttf != nullptr || glyph.filled) {
 
                 std::vector<std::vector<Pt>> rings;
                 for (const auto& pl : glyph.polylines) {
@@ -954,8 +960,9 @@ void RasterDevice::DrawTextLegacy(const TextRequest& text) {
             i += len;
         }
         if (text.underline || text.strike_through) {
-            const double y = text.underline ? -height * 0.15 : -height * 0.5;
-            const std::vector<Pt> pts{map(0.0, y), map(line_width, y)};
+            const double y = detail::LegacyDecorY(text, height);
+            const std::vector<Pt> pts{to_point(start_cursor, y),
+                                      to_point(start_cursor + line_width, y)};
             StrokePolyline(pts, false, color, text_half, nullptr);
         }
     }
@@ -1006,9 +1013,11 @@ void RasterDevice::DrawShxTextRuns(const TextRequest& text, const std::vector<MT
                     std::vector<Pt> pts;
                     pts.reserve(n);
                     for (std::size_t k = 0; k < n; ++k) {
-                        const double ox = cursor + flat[2 * k];
-                        const double oy = -(baseline_ly + e.raise + flat[2 * k + 1]);
-                        pts.push_back(Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs});
+double lx = cursor + flat[2 * k];
+                        double ly = baseline_ly + e.raise + flat[2 * k + 1];
+                        detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                        const double oy = -ly;
+                        pts.push_back(Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs});
                     }
                     if (glyph.filled) {
                         if (pts.size() >= 3) rings.push_back(std::move(pts));
@@ -1026,8 +1035,11 @@ void RasterDevice::DrawShxTextRuns(const TextRequest& text, const std::vector<MT
 
             if (e.stack_bar_kind != 0 && e.advance > 0.0) {
                 const auto at = [&](double ox, double ly_up) {
-                    const double oy = -(baseline_ly + ly_up);
-                    return Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs};
+                    double lx = ox;
+                    double ly = baseline_ly + ly_up;
+                    detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                    const double oy = -ly;
+                    return Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs};
                 };
                 const double y0 = e.stack_bar_y - e.stack_bar_span;
                 const double y1 = e.stack_bar_y + e.stack_bar_span;
@@ -1037,9 +1049,12 @@ void RasterDevice::DrawShxTextRuns(const TextRequest& text, const std::vector<MT
 
             if (!e.is_stack && (e.underline || e.strike_through)) {
                 const double y_up = e.underline ? -e.seg.cap_px * 0.15 : -e.seg.cap_px * 0.5;
-                const double oy = -(baseline_ly + y_up);
                 const auto at = [&](double ox) {
-                    return Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs};
+double lx = ox;
+                    double ly = baseline_ly + y_up;
+                    detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                    const double oy = -ly;
+                    return Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs};
                 };
                 const std::vector<Pt> pts{at(cursor), at(cursor + e.advance)};
                 StrokePolyline(pts, false, color, text_half, nullptr);
@@ -1052,67 +1067,6 @@ void RasterDevice::DrawShxTextRuns(const TextRequest& text, const std::vector<MT
 void RasterDevice::DrawTextRunsFallback(const TextRequest& text,
                                         const std::vector<MTextLine>& lines) {
 
-    const ShxTextBackend shx_backend(text.main_font, text.big_font, text.width_factor,
-                                     text.oblique_angle);
-    std::unique_ptr<TtfFallbackTextBackend> ttf_backend;
-    if (text.ttf_font != nullptr) {
-        ttf_backend = MakeTtfFallbackBackend(text.ttf_font, text.ttf_cjk_font, text.width_factor,
-                                             false, text.oblique_angle);
-    }
-    const TextBackend& backend = ttf_backend != nullptr
-                                     ? static_cast<const TextBackend&>(*ttf_backend)
-                                     : ((text.main_font != nullptr || text.big_font != nullptr)
-                                            ? static_cast<const TextBackend&>(shx_backend)
-                                            : *this->text_);
-
-    std::vector<std::unique_ptr<TextBackend>> run_owned_backends;
-    std::unordered_map<std::string, const TextBackend*> run_font_cache;
-    const auto fmt_run_double = [](double v) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%.17g", v);
-        return std::string(buf);
-    };
-    const auto run_backend = [&](const MTextRun& run) -> const TextBackend* {
-        if (run.font_spec.empty() && !run.has_width_factor && !run.has_oblique) return &backend;
-        const double wf = detail::RunWidthFactor(text, run);
-        const double oblique = detail::RunObliqueAngle(text, run);
-        const std::string key = run.font_spec + (run.bold ? "|b1" : "|b0") +
-                                (run.italic ? "|i1" : "|i0") +
-                                "|c" + std::to_string(run.charset) +
-                                "|w" + fmt_run_double(wf) +
-                                "|q" + fmt_run_double(oblique);
-        const auto cached = run_font_cache.find(key);
-        if (cached != run_font_cache.end()) return cached->second;
-        auto store = [&](std::unique_ptr<TextBackend> owned) {
-            run_owned_backends.push_back(std::move(owned));
-            const TextBackend* ptr = run_owned_backends.back().get();
-            run_font_cache.emplace(key, ptr);
-            return ptr;
-        };
-        if (!run.font_spec.empty() && MTextParser::IsNonShxRunFont(run.font_spec)) {
-            auto pair = StyleTtfFonts::ResolveFamily(run.font_spec, run.bold, run.italic,
-                                                     run.charset);
-            if (pair.primary != nullptr) {
-                if (auto owned = MakeTtfFallbackBackend(pair.primary, pair.cjk, wf, false,
-                                                        oblique)) {
-                    return store(std::move(owned));
-                }
-            }
-            run_font_cache.emplace(key, &backend);
-            return &backend;
-        }
-        if (text.ttf_font != nullptr) {
-            if (auto owned = MakeTtfFallbackBackend(text.ttf_font, text.ttf_cjk_font, wf, false,
-                                                    oblique)) {
-                return store(std::move(owned));
-            }
-        } else if (text.main_font != nullptr || text.big_font != nullptr) {
-            return store(std::make_unique<ShxTextBackend>(text.main_font, text.big_font, wf,
-                                                          oblique));
-        }
-        run_font_cache.emplace(key, &backend);
-        return &backend;
-    };
     StrokeStyle text_stroke;
     text_stroke.width_px = text.stroke_width_px;
     const auto anchor = ToOutput(text.anchor);
@@ -1122,144 +1076,34 @@ void RasterDevice::DrawTextRunsFallback(const TextRequest& text,
     const double rot = -text.rotation;
     const double cs = std::cos(rot);
     const double sn = std::sin(rot);
-    const auto block = ComputeBlockLayout(h, text.line_gap, text.vertical_align,
-                                          static_cast<int>(lines.size()));
-    const double world_to_px = transform_.Scale();
-    struct FallbackSeg {
-        std::string text;
-        double cap = 0.0;
-        double advance = 0.0;
-        double raise = 0.0;
-        std::uint32_t color = 0;
-        bool underline = false;
-        bool strike = false;
-        bool is_stack = false;
-        char stack_bar_kind = 0;
-        double stack_bar_y = 0.0;
-        double stack_bar_span = 0.0;
-        double stack_bar_width = 0.0;
-        const TextBackend* backend = nullptr;
-    };
-    for (std::size_t li = 0; li < lines.size(); ++li) {
-        std::vector<FallbackSeg> segs;
-        double line_width = 0.0;
-        for (const auto& run : lines[li].runs) {
-            const double cap = run.has_absolute_height ? run.absolute_height * world_to_px
-                                                       : h * run.height_scale;
-            const double run_cap = cap > 0.0 ? cap : h;
-            const TextBackend* seg_backend = run_backend(run);
-            const std::uint32_t color =
-                run.has_aci
-                    ? AdaptInkForBackground(AciRgb(static_cast<std::uint16_t>(run.aci)), dark_)
-                    : (text.color & 0xFFFFFFu);
-            if (run.IsStack() && run.stack_kind == '^' && !run.stack_top.empty() &&
-                !run.stack_bottom.empty()) {
-
-                FallbackSeg top;
-                top.text = run.stack_top;
-                top.cap = run_cap;
-                top.backend = seg_backend;
-                top.color = color;
-                top.raise = run_cap;
-                top.advance = 0.0;
-                top.is_stack = true;
-                FallbackSeg bottom = top;
-                bottom.text = run.stack_bottom;
-                bottom.raise = 0.0;
-                const double w_top = seg_backend->MeasureWidth(run.stack_top, run_cap);
-                const double w_bot = seg_backend->MeasureWidth(run.stack_bottom, run_cap);
-                bottom.advance = std::max(w_top, w_bot);
-                line_width += bottom.advance;
-                segs.push_back(std::move(top));
-                segs.push_back(std::move(bottom));
-                continue;
-            }
-            if (run.IsStack() && (run.stack_kind == '/' || run.stack_kind == '#') &&
-                !run.stack_top.empty() && !run.stack_bottom.empty()) {
-
-                FallbackSeg top;
-                top.text = run.stack_top;
-                top.cap = run_cap;
-                top.backend = seg_backend;
-                top.color = color;
-                top.raise = 0.5 * run_cap;
-                top.advance = 0.0;
-                top.is_stack = true;
-                FallbackSeg bottom = top;
-                bottom.text = run.stack_bottom;
-                bottom.raise = -0.5 * run_cap;
-                const double w_top = seg_backend->MeasureWidth(run.stack_top, run_cap);
-                const double w_bot = seg_backend->MeasureWidth(run.stack_bottom, run_cap);
-                const double block_w = std::max(w_top, w_bot);
-                bottom.advance = block_w;
-                FallbackSeg bar = top;
-                bar.text.clear();
-                bar.raise = 0.0;
-                bar.advance = 0.0;
-                bar.stack_bar_kind = run.stack_kind;
-                bar.stack_bar_y = 0.5 * run_cap;
-                bar.stack_bar_span = run.stack_kind == '#' ? 0.6 * run_cap : 0.0;
-                bar.stack_bar_width = block_w;
-                line_width += block_w;
-                segs.push_back(std::move(top));
-                segs.push_back(std::move(bar));
-                segs.push_back(std::move(bottom));
-                continue;
-            }
-            const std::string s =
-                run.IsStack() ? run.stack_top + "/" + run.stack_bottom : run.text;
-            if (s.empty()) continue;
-            FallbackSeg seg;
-            seg.text = s;
-            seg.cap = run_cap;
-            seg.backend = seg_backend;
-            seg.advance = seg_backend->MeasureWidth(s, run_cap);
-            seg.color = color;
-            seg.underline = run.underline;
-            seg.strike = run.strike_through;
-            line_width += seg.advance;
-            segs.push_back(std::move(seg));
-        }
-        double cursor = 0.0;
-        if (text.horizontal_align == 1 || text.horizontal_align == 4) cursor = -line_width * 0.5;
-        else if (text.horizontal_align == 2) cursor = -line_width;
-        if (text.align_horizontal_to_ink) {
-
-            InkSpan span;
-            double seg_x = 0.0;
-            for (const auto& seg : segs) {
-                const TextBackend& seg_backend = seg.backend != nullptr ? *seg.backend : backend;
-                double glyph_x = seg_x;
-                for (const char32_t cp : ShxTextShapes::DecodeUtf8(seg.text)) {
-                    const GlyphOutline glyph = seg_backend.GetGlyph(cp, seg.cap);
-                    AddGlyphInk(span, glyph, glyph_x);
-                    glyph_x += glyph.advance;
-                }
-                seg_x += seg.advance;
-            }
-            cursor = InkAlignCursor(span, text.horizontal_align, line_width);
-        }
-        const double baseline_ly = block.LineBaseline(static_cast<int>(li));
-        for (const auto& seg : segs) {
+    const auto plan = detail::BuildFallbackTextPlan(text, lines, h, transform_.Scale(), dark_,
+                                                    *this->text_);
+    for (const auto& line_plan : plan.lines) {
+        double cursor = line_plan.cursor;
+        const double baseline_ly = line_plan.baseline_ly;
+        for (const auto& seg : line_plan.segs) {
             const std::uint32_t color = seg.color == 0 ? default_ink_ : (seg.color & 0xFFFFFFu);
-            const TextBackend& seg_backend = seg.backend != nullptr ? *seg.backend : backend;
+            const TextBackend& seg_backend =
+                seg.backend != nullptr ? *seg.backend : *plan.backends.base;
             const bool seg_is_ttf = seg_backend.Name() == "TtfFallbackTextBackend" ||
                                     seg_backend.Name() == "TtfTextBackend";
             const double seg_start = cursor;
             const double seg_baseline = baseline_ly + seg.raise;
             for (const char32_t cp : ShxTextShapes::DecodeUtf8(seg.text)) {
                 const GlyphOutline glyph = seg_backend.GetGlyph(cp, seg.cap);
-                if (ttf_backend != nullptr || seg_is_ttf || glyph.filled) {
+                if (plan.backends.ttf != nullptr || seg_is_ttf || glyph.filled) {
                     std::vector<std::vector<Pt>> rings;
                     for (const auto& pl : glyph.polylines) {
                         if (pl.size() < 3) continue;
                         std::vector<Pt> pts;
                         pts.reserve(pl.size());
                         for (const auto& g : pl) {
-                            const double ox = cursor + g.x;
-                            const double oy = -(seg_baseline + g.y);
+                            double lx = cursor + g.x;
+                            double ly = seg_baseline + g.y;
+                            detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                            const double oy = -ly;
                             pts.push_back(
-                                Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs});
+                                Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs});
                         }
                         rings.push_back(std::move(pts));
                     }
@@ -1274,10 +1118,12 @@ void RasterDevice::DrawTextRunsFallback(const TextRequest& text,
                         std::vector<Pt> pts;
                         pts.reserve(pl.size());
                         for (const auto& g : pl) {
-                            const double ox = cursor + g.x;
-                            const double oy = -(seg_baseline + g.y);
+                            double lx = cursor + g.x;
+                            double ly = seg_baseline + g.y;
+                            detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                            const double oy = -ly;
                             pts.push_back(
-                                Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs});
+                                Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs});
                         }
                         if (pts.size() >= 2)
                             StrokePolyline(pts, false, color, text_half, nullptr);
@@ -1287,8 +1133,11 @@ void RasterDevice::DrawTextRunsFallback(const TextRequest& text,
             }
             if (seg.stack_bar_kind != 0 && seg.stack_bar_width > 0.0) {
                 const auto at = [&](double ox, double ly_up) {
-                    const double oy = -(baseline_ly + ly_up);
-                    return Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs};
+                    double lx = ox;
+                    double ly = baseline_ly + ly_up;
+                    detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                    const double oy = -ly;
+                    return Pt{anchor.x + lx * cs - oy * sn, anchor.y + lx * sn + oy * cs};
                 };
                 const double y0 = seg.stack_bar_y - seg.stack_bar_span;
                 const double y1 = seg.stack_bar_y + seg.stack_bar_span;
@@ -1297,9 +1146,12 @@ void RasterDevice::DrawTextRunsFallback(const TextRequest& text,
             }
             if (!seg.is_stack && (seg.underline || seg.strike)) {
                 const double y_up = seg.underline ? -seg.cap * 0.15 : -seg.cap * 0.5;
-                const double oy = -(baseline_ly + y_up);
                 const auto at = [&](double ox) {
-                    return Pt{anchor.x + ox * cs - oy * sn, anchor.y + ox * sn + oy * cs};
+                    double lx = ox;
+                    double ly = baseline_ly + y_up;
+                    detail::MirrorByGenerationFlags(lx, ly, text.generation_flags);
+                    const double oy_m = -ly;
+                    return Pt{anchor.x + lx * cs - oy_m * sn, anchor.y + lx * sn + oy_m * cs};
                 };
                 const std::vector<Pt> pts{at(seg_start), at(seg_start + seg.advance)};
                 StrokePolyline(pts, false, color, text_half, nullptr);

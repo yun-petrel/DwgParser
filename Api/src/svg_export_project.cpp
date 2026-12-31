@@ -8,6 +8,7 @@
 #include "svg_export_internal.hpp"
 #include "dwg/api/dimension_plan.hpp"
 #include "dwg/core/objects/nurbs_sampler.hpp"
+#include "dwg/core/model/entities/spline.hpp"
 #include "dwg/core/model/entities/hatch_geometry.hpp"
 #include "mleader_render.hpp"
 #include "tolerance_render.hpp"
@@ -223,6 +224,41 @@ Stroke DimensionPartStroke(std::int32_t aci, const Stroke& base, bool dark) {
     return s;
 }
 
+bool SampleFitSplinePoints(const EntityInfo& e, std::vector<Vec2>* out) {
+    if (out == nullptr || e.type != "Spline" || e.spline_nurbs) return false;
+    if (e.vertices.size() < 3 || e.vertices.size() > 256) return false;
+    std::vector<dwg::core::Vec3> fit;
+    fit.reserve(e.vertices.size());
+    for (const auto& v : e.vertices) {
+        if (!std::isfinite(v.x) || !std::isfinite(v.y)) return false;
+        fit.push_back(dwg::core::Vec3{v.x, v.y, v.z});
+    }
+    const auto tangent3 = [](const Point& t) {
+        return dwg::core::Vec3{std::isfinite(t.x) ? t.x : 0.0,
+                               std::isfinite(t.y) ? t.y : 0.0,
+                               std::isfinite(t.z) ? t.z : 0.0};
+    };
+    std::vector<dwg::core::Vec3> ctrl3;
+    std::vector<double> knots;
+    if (!dwg::core::FitSplineCubicCurve(fit, tangent3(e.spline_begin_tangent),
+                                        tangent3(e.spline_end_tangent), &ctrl3, &knots))
+        return false;
+    constexpr int kDegree = 3;
+    if (!dwg::core::NurbsCanEvaluate(kDegree, ctrl3.size(), knots.size())) return false;
+    std::vector<dwg::core::Vec2> ctrl;
+    ctrl.reserve(ctrl3.size());
+    for (const auto& c : ctrl3) ctrl.push_back(dwg::core::Vec2{c.x, c.y});
+    const std::vector<dwg::core::Vec2> sampled =
+        dwg::core::NurbsSample(ctrl, knots, kDegree, {}, false);
+    if (sampled.size() < 2) return false;
+    for (const auto& p : sampled)
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) return false;
+    out->clear();
+    out->reserve(sampled.size());
+    for (const auto& p : sampled) out->push_back(Vec2{p.x, p.y});
+    return true;
+}
+
 bool Project(const EntityInfo& e, SvgShape shape, DrawDevice& dev, Stroke stroke,
              double marker_radius, bool dark, int pdmode, bool sized_point_marker) {
     const std::uint32_t ink = InkOf(e, dark);
@@ -258,20 +294,9 @@ bool Project(const EntityInfo& e, SvgShape shape, DrawDevice& dev, Stroke stroke
                 dev.DrawCircle(ToVec2(e.center), marker_radius, stroke, fill);
                 return true;
             }
+
             const double device_radius = sized_point_marker ? marker_radius : 0.0;
-            if (auto* svg = dynamic_cast<dwg::rendering::SvgDevice*>(&dev)) {
-                svg->DrawPointMarker(ToVec2(e.center), stroke, fill, device_radius);
-                return true;
-            }
-            if (auto* ras = dynamic_cast<dwg::rendering::RasterDevice*>(&dev)) {
-                ras->DrawPointMarker(ToVec2(e.center), stroke, fill, device_radius);
-                return true;
-            }
-            if (auto* pdf = dynamic_cast<dwg::rendering::PdfDevice*>(&dev)) {
-                pdf->DrawPointMarker(ToVec2(e.center), stroke, fill, device_radius);
-                return true;
-            }
-            dev.DrawCircle(ToVec2(e.center), marker_radius, stroke, fill);
+            dev.DrawPointMarker(ToVec2(e.center), stroke, fill, device_radius);
             return true;
         }
         case SvgShape::kShape: {
@@ -285,6 +310,27 @@ bool Project(const EntityInfo& e, SvgShape shape, DrawDevice& dev, Stroke stroke
             return true;
         }
         case SvgShape::kPolyline: {
+
+            if (e.type == "Mesh") {
+                bool drew = false;
+                const std::size_t pairs = e.vertices.size() / 2;
+                for (std::size_t i = 0; i < pairs; ++i) {
+                    const Vec2 a = ToVec2(e.vertices[2 * i]);
+                    const Vec2 b = ToVec2(e.vertices[2 * i + 1]);
+                    if (a == b) continue;
+                    dev.DrawLine(a, b, stroke);
+                    drew = true;
+                }
+                return drew;
+            }
+
+            if (e.type == "Spline" && !e.spline_nurbs) {
+                std::vector<Vec2> fit_pts;
+                if (SampleFitSplinePoints(e, &fit_pts)) {
+                    dev.DrawPolyline(fit_pts, false, stroke, Fill::NoFill());
+                    return true;
+                }
+            }
 
             if (e.type == "Spline" && e.spline_nurbs
                 && dwg::core::NurbsCanEvaluate(e.spline_degree, e.vertices.size(),
@@ -308,7 +354,8 @@ bool Project(const EntityInfo& e, SvgShape shape, DrawDevice& dev, Stroke stroke
             pts.reserve(e.vertices.size());
             for (const auto& v : e.vertices) pts.push_back(ToVec2(v));
 
-            if (e.type == "LwPolyline" && DrawWideLwPolyline(dev, e, pts, stroke))
+            if ((e.type == "LwPolyline" || e.type == "Polyline2D") &&
+                DrawWideLwPolyline(dev, e, pts, stroke))
                 return true;
 
             if (e.type == "Leader" && e.leader_arrowhead_on && e.vertices.size() >= 2) {

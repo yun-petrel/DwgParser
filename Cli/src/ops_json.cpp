@@ -43,19 +43,119 @@ bool ClosedFlag(const JsonValue& j, bool default_value) {
     return cl->boolean;
 }
 
+bool IsAddAttrOpName(const std::string& name) {
+    static const char* const kAdds[] = {
+        "addLine", "addCircle", "addArc", "addEllipse", "addPoint", "addMText",
+        "addText", "addSolid", "addLeader", "addPolyline", "addTolerance",
+        "addDimension", "addBlockReference", "addSpline", "addHatchSolid",
+        "addHatchPattern", "addHatchPatternRings"};
+    for (const char* a : kAdds) {
+        if (name == a) return true;
+    }
+    return false;
+}
+
+bool IsAttribChainBlockRef(const JsonValue& j, const std::string& name) {
+    if (name != "addBlockReference") return false;
+    const auto* a = j.Find("attributes");
+    if (a == nullptr || a->kind == JsonValue::Kind::kNull) return false;
+    return a->kind != JsonValue::Kind::kArray || !a->array.empty();
+}
+
 bool RejectsUnsupportedKey(const JsonValue& j, const std::string& op_name, std::string* err) {
-    for (const char* k : {"linetype", "lineWeight", "ltypeScale"}) {
+    for (const char* k : {"linetype", "lineWeight", "ltypeScale", "lineweight"}) {
         if (!HasKey(j, k)) continue;
-        if (std::string(k) == "linetype" &&
+        const std::string key(k);
+        if (key == "linetype" &&
             (op_name == "setLinetype" || op_name == "setLayerLinetype" ||
              op_name == "addLayer")) {
             continue;
         }
-        *err = "键 \"" + std::string(k) + "\" 暂未接入（本面现支持 layer/color；"
+        if (key == "lineweight" && op_name == "setLineWeight") {
+            continue;
+        }
+        if ((key == "linetype" || key == "lineweight") &&
+            IsAddAttrOpName(op_name) && !IsAttribChainBlockRef(j, op_name)) {
+            continue;
+        }
+        if ((key == "linetype" || key == "lineweight") &&
+            IsAttribChainBlockRef(j, op_name)) {
+            *err = "addBlockReference 带 attributes 时键 \"" + key +
+                   "\" 暂不接入（属性链不在本阶段射程；请去掉 attributes 或两键）";
+            return true;
+        }
+        if (key == "lineWeight") {
+            *err = "键 \"lineWeight\" 暂未接入（规范键为小写 \"lineweight\"；add 族顶层现支持 "
+                   "layer/color/linetype/lineweight；线型族请走 setLinetype/setLayerLinetype）";
+            return true;
+        }
+        if (key == "ltypeScale") {
+            *err = "键 \"ltypeScale\" 暂未接入（本面现支持 layer/color/linetype/lineweight）";
+            return true;
+        }
+        *err = "键 \"" + key + "\" 暂未接入（本面现支持 layer/color；"
                "线型族请走 setLinetype/setLayerLinetype 或另行点票）";
         return true;
     }
     return false;
+}
+
+bool ValidNewLayerName(const std::string& name) {
+    if (name.empty()) return false;
+    const auto is_ws = [](unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+    };
+    if (is_ws(static_cast<unsigned char>(name.front())) ||
+        is_ws(static_cast<unsigned char>(name.back())))
+        return false;
+    static const char* kForbidden = "<>/\\\":;?*|,=`";
+    const std::string forbidden(kForbidden);
+    std::size_t i = 0;
+    std::size_t cps = 0;
+    while (i < name.size()) {
+        const auto b = static_cast<unsigned char>(name[i]);
+        if (b < 0x20 || b == 0x7F) return false;
+        if (b < 0x80) {
+            if (forbidden.find(static_cast<char>(b)) != std::string::npos) return false;
+            ++i;
+            ++cps;
+        } else {
+            std::uint32_t cp = 0;
+            std::size_t len = 0;
+            if ((b & 0xE0) == 0xC0 && i + 1 < name.size()) {
+                const auto b1 = static_cast<unsigned char>(name[i + 1]);
+                if ((b1 & 0xC0) != 0x80) return false;
+                cp = (static_cast<std::uint32_t>(b & 0x1F) << 6) | (b1 & 0x3F);
+                if (cp < 0x80) return false;
+                len = 2;
+            } else if ((b & 0xF0) == 0xE0 && i + 2 < name.size()) {
+                const auto b1 = static_cast<unsigned char>(name[i + 1]);
+                const auto b2 = static_cast<unsigned char>(name[i + 2]);
+                if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) return false;
+                cp = (static_cast<std::uint32_t>(b & 0x0F) << 12) |
+                     (static_cast<std::uint32_t>(b1 & 0x3F) << 6) | (b2 & 0x3F);
+                if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+                len = 3;
+            } else if ((b & 0xF8) == 0xF0 && i + 3 < name.size()) {
+                const auto b1 = static_cast<unsigned char>(name[i + 1]);
+                const auto b2 = static_cast<unsigned char>(name[i + 2]);
+                const auto b3 = static_cast<unsigned char>(name[i + 3]);
+                if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80)
+                    return false;
+                cp = (static_cast<std::uint32_t>(b & 0x07) << 18) |
+                     (static_cast<std::uint32_t>(b1 & 0x3F) << 12) |
+                     (static_cast<std::uint32_t>(b2 & 0x3F) << 6) | (b3 & 0x3F);
+                if (cp < 0x10000 || cp > 0x10FFFF) return false;
+                len = 4;
+            } else {
+                return false;
+            }
+            i += len;
+            ++cps;
+        }
+        if (cps > 255) return false;
+    }
+    return true;
 }
 
 bool AssembleOne(const JsonValue& j, std::size_t i, dwg::api::EditOp* op, std::string* err) {
@@ -291,6 +391,22 @@ bool AssembleOne(const JsonValue& j, std::size_t i, dwg::api::EditOp* op, std::s
         op->y3 = HasNum(j, "y3") ? Num(j, "y3") : 0.0;
         op->x4 = HasNum(j, "x4") ? Num(j, "x4") : 0.0;
         op->y4 = HasNum(j, "y4") ? Num(j, "y4") : 0.0;
+        const auto* dr = j.Find("dimRotation");
+        if (dr != nullptr && dr->kind != JsonValue::Kind::kNull) {
+            if (dr->kind != JsonValue::Kind::kNumber || !std::isfinite(dr->number)) {
+                return fail("addDimension 的 dimRotation 须为有限数（弧度，DXF 50）；"
+                            "缺省或 null = 按几何自动。");
+            }
+            op->dim_rotation = dr->number;
+        }
+        const auto* dtr = j.Find("dimTextRotation");
+        if (dtr != nullptr && dtr->kind != JsonValue::Kind::kNull) {
+            if (dtr->kind != JsonValue::Kind::kNumber || !std::isfinite(dtr->number)) {
+                return fail("addDimension 的 dimTextRotation 须为有限数（弧度，DXF 53）；"
+                            "缺省或 null = 默认 0。");
+            }
+            op->dim_text_rotation = dtr->number;
+        }
         const auto* so = j.Find("styleOverrides");
         if (so != nullptr && so->kind == JsonValue::Kind::kArray) {
             for (const auto& pair : so->array) {
@@ -766,6 +882,9 @@ bool AssembleOne(const JsonValue& j, std::size_t i, dwg::api::EditOp* op, std::s
         if (!TryStr(j, "name", &lname) || lname.empty()) {
             return fail("addLayer 缺 name（新图层名，非空）。");
         }
+        if (!ValidNewLayerName(lname)) {
+            return fail("addLayer 的 name 非法（首尾空白/控制或非法字符/非 UTF-8/>255 码点）。");
+        }
         int c = 7;
         if (HasKey(j, "color") && (!try_int_exact(j, "color", &c) || c < 1 || c > 255)) {
             return fail("addLayer 的 color 须为 1..255 的整数（缺省 7）。");
@@ -778,6 +897,38 @@ bool AssembleOne(const JsonValue& j, std::size_t i, dwg::api::EditOp* op, std::s
         op->layer_name = lname;
         op->attr_color = static_cast<std::int16_t>(c);
         op->linetype_name = lt;
+        return true;
+    }
+    if (name == "deleteLayer") {
+        const bool has_h = HasKey(j, "handle");
+        const bool has_l = HasKey(j, "layer");
+        if (has_h == has_l) {
+            return fail("deleteLayer 须且只须给 layer 或 handle 之一。");
+        }
+        op->kind = K::kDeleteLayer;
+        if (has_l) {
+            std::string lname;
+            if (!TryStr(j, "layer", &lname) || lname.empty()) {
+                return fail("deleteLayer 的 layer 须为非空图层名。");
+            }
+            op->layer_name = lname;
+        }
+        return true;
+    }
+    if (name == "deleteBlock") {
+        const bool has_h = HasKey(j, "handle");
+        const bool has_n = HasKey(j, "name");
+        if (has_h == has_n) {
+            return fail("deleteBlock 须且只须给 name 或 handle 之一。");
+        }
+        op->kind = K::kDeleteBlock;
+        if (has_n) {
+            std::string bname;
+            if (!TryStr(j, "name", &bname) || bname.empty()) {
+                return fail("deleteBlock 的 name 须为非空块名。");
+            }
+            op->block_name = bname;
+        }
         return true;
     }
     if (name == "setLayer") {
@@ -924,6 +1075,50 @@ bool AssembleOne(const JsonValue& j, std::size_t i, dwg::api::EditOp* op, std::s
         op->kind = K::kAddLayout;
         return true;
     }
+    if (name == "renameLayer") {
+        bool has_layer = false;
+        std::string lname;
+        if (!read_layer_selector("renameLayer", &has_layer, &lname)) return false;
+        std::string newn;
+        if (!TryStr(j, "name", &newn) || newn.empty()) {
+            return fail("renameLayer 缺 name（新图层名，非空）。");
+        }
+        op->kind = K::kRenameLayer;
+        op->rename_new_name = newn;
+        if (has_layer) op->layer_name = lname;
+        return true;
+    }
+    if (name == "renameTextStyle" || name == "renameDimStyle" ||
+        name == "renameTableStyle" || name == "renameBlock" ||
+        name == "renameLinetype") {
+        const bool has_h = HasKey(j, "handle");
+        std::string oldn;
+        const bool has_n = TryStr(j, "name", &oldn);
+        if (has_h && has_n) {
+            return fail(name + " 的 handle 与 name（旧名）须二选一（不得同给）。");
+        }
+        if (!has_h && !has_n) {
+            return fail(name + " 缺 handle 或 name（旧名）（二选一）。");
+        }
+        if (has_n && oldn.empty()) {
+            return fail(name + " 的 name（旧名）须为非空串。");
+        }
+        if (has_h && handle_str.empty()) {
+            return fail(name + " 缺 handle（记录句柄的十六进制串）。");
+        }
+        std::string newn;
+        if (!TryStr(j, "newName", &newn) || newn.empty()) {
+            return fail(name + " 缺 newName（新名，非空）。");
+        }
+        op->kind = name == "renameTextStyle"   ? K::kRenameTextStyle
+                   : name == "renameDimStyle"  ? K::kRenameDimStyle
+                   : name == "renameTableStyle" ? K::kRenameTableStyle
+                   : name == "renameBlock"     ? K::kRenameBlock
+                                               : K::kRenameLinetype;
+        if (has_n) op->rename_old_name = oldn;
+        op->rename_new_name = newn;
+        return true;
+    }
     if (name == "renameLayout") {
 
         std::string oldn;
@@ -959,12 +1154,39 @@ bool AssembleOne(const JsonValue& j, std::size_t i, dwg::api::EditOp* op, std::s
                     "addTableEmptyRows/addTableEmptyColumns/"
                     "fitView/addLayout/renameLayout/deleteLayout/"
                     "setColor/setLinetype/setLineWeight/setDimStyle/setTextStyle/"
-                    "setTableStyle/setLayerColor/setLayerLinetype/addLayer）。");
+                    "setTableStyle/setLayerColor/setLayerLinetype/addLayer/"
+                    "deleteLayer/deleteBlock/"
+                    "renameLayer/renameTextStyle/renameDimStyle/renameTableStyle/"
+                    "renameBlock/renameLinetype）。");
     } while (false);
 
     TryStr(j, "layer", &op->layer_name);
     if (HasNum(j, "color") && !CheckedNarrow(Num(j, "color"), &op->color))
         return fail("color 须为 int16 域整数（ACI）。");
+
+    if (IsAddAttrOpName(name) && !IsAttribChainBlockRef(j, name)) {
+        if (HasKey(j, "linetype")) {
+            std::string lt;
+            if (!TryStr(j, "linetype", &lt) || lt.empty()) {
+                return fail("linetype 须为非空线型名字符串（ByLayer/ByBlock/Continuous/"
+                            "已加载线型名）。");
+            }
+            op->linetype_name = lt;
+        }
+        if (HasKey(j, "lineweight")) {
+            int lw = -1;
+            const auto* v = j.Find("lineweight");
+            const bool is_int = v != nullptr && v->kind == JsonValue::Kind::kNumber &&
+                                std::isfinite(v->number) &&
+                                std::floor(v->number) == v->number &&
+                                CheckedNarrow(v->number, &lw);
+            if (!is_int || !((lw >= 0 && lw <= 23) || lw == 29 || lw == 30 || lw == 31)) {
+                return fail("lineweight 须为 0..23（0.00..2.11mm）或 29=ByLayer / "
+                            "30=ByBlock / 31=Default 的整数（规范键为小写 lineweight）。");
+            }
+            op->line_weight_raw = static_cast<std::int16_t>(lw);
+        }
+    }
     return true;
 }
 

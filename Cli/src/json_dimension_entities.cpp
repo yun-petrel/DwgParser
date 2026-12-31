@@ -25,6 +25,8 @@ void WriteDimensionStyleKeys(std::ostringstream& os, const dwg::api::EntityInfo&
        << ((e.dim_text_flags >> 1) & 1) << ", " << ((e.dim_text_flags >> 2) & 1) << ", "
        << ((e.dim_text_flags >> 3) & 1) << ']'
        << ", \"dimLineRotation\": " << JsonNumber(e.dim_line_rotation)
+
+       << ", \"dimTextRotation\": " << JsonNumber(e.dim_text_rotation)
        << ", \"dimCloneInsPt\": ";
     AppendPoint2(os, e.dim_clone_ins_pt);
     os << ", \"dimInsScale\": [" << JsonNumber(e.dim_ins_scale.x) << ", "

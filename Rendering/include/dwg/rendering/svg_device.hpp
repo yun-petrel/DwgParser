@@ -21,24 +21,18 @@
 #include <string>
 #include <vector>
 
-#include "dwg/rendering/draw_device.hpp"
+#include "dwg/rendering/device_base.hpp"
 #include "dwg/rendering/mtext_parser.hpp"
 #include "dwg/rendering/view_transform.hpp"
 
 namespace dwg::rendering {
 
-class SvgDevice final : public DrawDevice {
+class SvgDevice final : public DeviceBase {
 public:
     SvgDevice() = default;
 
-    void SetDarkBackground(bool dark) noexcept { dark_ = dark; }
-    [[nodiscard]] bool DarkBackground() const noexcept { return dark_; }
-
-    void SetPointMarker(PointMarker marker) noexcept;
-    [[nodiscard]] PointMarker PointMarkerStyle() const noexcept { return point_marker_; }
-
     void DrawPointMarker(const dwg::core::Vec2& center, const StrokeStyle& stroke,
-                         const FillStyle& fill, double radius_world = 0.0);
+                         const FillStyle& fill, double radius_world = 0.0) override;
 
     void BeginPass(const Viewport& viewport) override;
 
@@ -71,10 +65,6 @@ public:
 
     [[nodiscard]] std::string Result() const { return body_.str(); }
 
-    [[nodiscard]] std::size_t ElementCount() const noexcept { return element_count_; }
-
-    [[nodiscard]] bool Balanced() const noexcept { return pass_open_ == false && pass_count_ > 0; }
-
 private:
 
     void WriteStroke(const StrokeStyle& stroke, double path_len = 0.0);
@@ -96,14 +86,6 @@ private:
     int gradient_count_ = 0;
 
     [[nodiscard]] std::string RegisterGradient(const FillStyle& fill);
-    ViewTransform transform_;
-    bool pass_open_ = false;
-    int pass_count_ = 0;
-    std::size_t element_count_ = 0;
-
-    bool dark_ = false;
-    std::uint32_t default_ink_ = 0x000000u;
-    PointMarker point_marker_ = PointMarker::kDot;
 
     int clip_depth_ = 0;
 

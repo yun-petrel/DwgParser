@@ -689,6 +689,9 @@ int RunVars(const Invocation& inv) {
     os << std::setprecision(12) << "HEADER_VARS: LTSCALE=" << db->LtScale()
        << " CELTSCALE=" << db->Celtscale() << " PSLTSCALE=" << (db->PsltScale() ? 1 : 0) << '\n';
     std::cout << os.str();
+
+    for (const auto& name : db->HeaderVarNames())
+        std::cout << "HVAR " << name << '=' << OneLine(db->HeaderVarText(name)) << '\n';
     return kExitSuccess;
 }
 

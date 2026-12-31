@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -128,6 +129,16 @@ struct EditOp {
         kSetLayerColor,
         kSetLayerLinetype,
         kAddLayer,
+
+        kRenameLayer,
+        kRenameTextStyle,
+        kRenameDimStyle,
+        kRenameTableStyle,
+        kRenameBlock,
+        kRenameLinetype,
+
+        kDeleteLayer,
+        kDeleteBlock,
     };
 
     Kind kind = Kind::kDelete;
@@ -205,6 +216,10 @@ struct EditOp {
     double text_x = 0.0, text_y = 0.0;
     double measurement = 0.0;
 
+    double dim_rotation = std::numeric_limits<double>::quiet_NaN();
+
+    double dim_text_rotation = std::numeric_limits<double>::quiet_NaN();
+
     std::vector<std::pair<std::int16_t, double>> style_overrides;
 
     std::vector<DimBlockItem> dim_block_items;
@@ -228,6 +243,9 @@ struct EditOp {
     double margin = 1.0;
     std::string layout_name;
     std::string new_layout_name;
+
+    std::string rename_old_name;
+    std::string rename_new_name;
 
     std::uint64_t block_header_handle = 0;
     double scale = 1.0;

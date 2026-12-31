@@ -285,11 +285,16 @@ void WriteDimensionBody(io::BitWriter& w, DwgVersion version, std::int16_t type_
             dir_y = al < 1e-12 ? 0.0 : ay / al;
         } else {
 
-            const double dx = std::fabs(op.x2 - op.x1);
-            const double dy = std::fabs(op.y2 - op.y1);
-            const double rot = (dx <= 1e-9 * std::max(1.0, dy) && dy > 1e-9)
-                                   ? 3.14159265358979323846 / 2.0
-                                   : 0.0;
+            double rot = 0.0;
+            if (!std::isnan(op.dim_rotation)) {
+                rot = op.dim_rotation;
+            } else {
+                const double dx = std::fabs(op.x2 - op.x1);
+                const double dy = std::fabs(op.y2 - op.y1);
+                rot = (dx <= 1e-9 * std::max(1.0, dy) && dy > 1e-9)
+                          ? 3.14159265358979323846 / 2.0
+                          : 0.0;
+            }
             dir_x = std::cos(rot);
             dir_y = std::sin(rot);
         }
@@ -310,7 +315,9 @@ void WriteDimensionBody(io::BitWriter& w, DwgVersion version, std::int16_t type_
     g.text_flags = has_block ? (type_code == 0x16 ? 11 : 10)
                              : ((type_code == 0x1A || type_code == 0x18 || type_code == 0x17) ? 11 : 0);
     g.user_text = op.text;
-    g.text_rotation = 0.0;
+
+    g.text_rotation =
+        std::isnan(op.dim_text_rotation) ? 0.0 : op.dim_text_rotation;
     g.horiz_dir = 0.0;
     g.ins_scale = Vec3{1.0, 1.0, 1.0};
     g.ins_rotation = 0.0;
@@ -354,10 +361,15 @@ void WriteDimensionBody(io::BitWriter& w, DwgVersion version, std::int16_t type_
     g.oblique = 0.0;
 
     if (type_code == 0x15) {
-        const double dx = std::fabs(op.x2 - op.x1);
-        const double dy = std::fabs(op.y2 - op.y1);
-        g.dim_rotation =
-            (dx <= 1e-9 * std::max(1.0, dy) && dy > 1e-9) ? 3.14159265358979323846 / 2.0 : 0.0;
+        if (!std::isnan(op.dim_rotation)) {
+            g.dim_rotation = op.dim_rotation;
+        } else {
+            const double dx = std::fabs(op.x2 - op.x1);
+            const double dy = std::fabs(op.y2 - op.y1);
+            g.dim_rotation = (dx <= 1e-9 * std::max(1.0, dy) && dy > 1e-9)
+                                 ? 3.14159265358979323846 / 2.0
+                                 : 0.0;
+        }
     }
     g.leader_length = 0.0;
     WriteDimensionFrame(w, version, type_code, g, nullptr);
@@ -507,6 +519,14 @@ std::optional<std::vector<std::uint8_t>> BuildEntityFrame(
                                    op.measurement};
             for (const double v : vals) {
                 if (!std::isfinite(v)) return fail(std::string("定义点/文字位/度量须为有限数"));
+            }
+
+            if (!std::isnan(op.dim_rotation) && !std::isfinite(op.dim_rotation)) {
+                return fail(std::string("尺寸线角度须为有限数"));
+            }
+
+            if (!std::isnan(op.dim_text_rotation) && !std::isfinite(op.dim_text_rotation)) {
+                return fail(std::string("标注文字角度须为有限数"));
             }
 
             for (const auto& item : op.dim_block_items) {
@@ -665,6 +685,17 @@ std::optional<std::vector<std::uint8_t>> BuildEntityFrame(
             return fail(std::string("delete 不由帧发射器处理"));
     }
 
+    if (ctx.ltype_flags > 3) return fail(std::string("ltype_flags 越界（0..3）"));
+    if (ctx.ltype_flags == 3 && ctx.ltype_handle == 0) {
+        return fail(std::string("显式线型须给非零 LTYPE 句柄"));
+    }
+    {
+        const int lw = ctx.line_weight_raw;
+        if (!((lw >= 0 && lw <= 23) || lw == 29 || lw == 30 || lw == 31)) {
+            return fail(std::string("线宽原码须为 0..23/29/30/31"));
+        }
+    }
+
     io::BitWriter body;
     body.WriteHandleRef(0, handle);
 
@@ -687,7 +718,7 @@ std::optional<std::vector<std::uint8_t>> BuildEntityFrame(
     if (version >= DwgVersion::kAc1027) body.WriteB(false);
     body.WriteBS(ctx.color);
     body.WriteBD(1.0);
-    body.WriteBB(0);
+    body.WriteBB(ctx.ltype_flags);
     body.WriteBB(0);
     if (IsR2007Plus(version)) {
         body.WriteBB(0);
@@ -699,7 +730,7 @@ std::optional<std::vector<std::uint8_t>> BuildEntityFrame(
         body.WriteB(false);
     }
     body.WriteBS(0);
-    body.WriteRC(0);
+    body.WriteRC(static_cast<std::uint8_t>(ctx.line_weight_raw));
 
     switch (type_code) {
         case kTypeLine: WriteLineBody(body, op); break;
@@ -738,6 +769,10 @@ std::optional<std::vector<std::uint8_t>> BuildEntityFrame(
         handles.WriteHandleRef(4, 0);
     }
     handles.WriteHandleRef(5, ctx.layer_handle);
+    if (ctx.ltype_flags == 3) {
+
+        handles.WriteHandleRef(5, ctx.ltype_handle);
+    }
     if (type_code == kTypeLeader) {
 
         handles.WriteHandleRef(5, 0);

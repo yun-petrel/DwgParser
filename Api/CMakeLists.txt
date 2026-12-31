@@ -67,6 +67,8 @@ target_sources(dwg_api PRIVATE
     src/edit_ops_table_mirror.cpp   # setTableCell 显示块镜像同步解析（t0367 拆分）
     src/edit_ops_table_plans.cpp    # 表格刀族预判编排：clone/shrink/remove/insert/col（t0490 拆分）
     src/edit_ops_layout.cpp         # 布局族算子预判/建帧（t0327：fitView/renameLayout）
+    src/edit_ops_rename.cpp         # Wave E4 L1302：符号表记录改名算子预判/建帧
+    src/layer_add_plan.cpp          # Wave E5 L1310：addLayer 预判/建帧/登记
     src/edit_ops_layout_r2000.cpp   # 布局族 R2000 腿：fitView 同长改写 + 组合腿（t0228 拆出）
     src/owned_repair.cpp            # BLOCK_HEADER(0x31) owned 去重门面（t0903）
 )

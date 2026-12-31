@@ -54,6 +54,7 @@ struct MLeaderGeometry;
 struct TableGeometryValue;
 struct DimensionGeometry;
 struct ViewportGeometry;
+struct SolidGeometry;
 
 struct ModelerGeometryGeometry {
     double px = 0.0, py = 0.0, pz = 0.0;
@@ -85,6 +86,8 @@ struct GeometryEditView {
     WipeoutGeometry* wipeout = nullptr;
     MLeaderGeometry* mleader = nullptr;
     TableGeometryValue* table = nullptr;
+
+    SolidGeometry* solid = nullptr;
 
     DimensionGeometry* dimension = nullptr;
 

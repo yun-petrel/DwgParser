@@ -14,6 +14,9 @@
 #include "dwg/core/document.hpp"
 #include "dwg/core/format/r2004_writer.hpp"
 #include "dwg/core/format/r2007_writer.hpp"
+#include "dwg/core/format/r2010_writer.hpp"
+#include "dwg/core/format/r2013_writer.hpp"
+#include "dwg/core/format/r2018_writer.hpp"
 #include "dwg/core/objects/edit_ops.hpp"
 #include "dwg/core/objects/object_frame.hpp"
 #include "edit_ops_apply_internal.hpp"
@@ -158,8 +161,15 @@ std::string RebuildObjectAndHandleSections(const GuardInput& in, const GuardPlan
         return std::nullopt;
     };
     std::optional<std::vector<std::uint8_t>> built;
+
     if (in.version == core::DwgVersion::kAc1021) {
         built = core::format::R2007Writer::TryBuild(in.source, *in.diags, transform);
+    } else if (in.version == core::DwgVersion::kAc1024) {
+        built = core::format::R2010Writer::TryBuild(in.source, *in.diags, transform);
+    } else if (in.version == core::DwgVersion::kAc1027) {
+        built = core::format::R2013Writer::TryBuild(in.source, *in.diags, transform);
+    } else if (in.version == core::DwgVersion::kAc1032) {
+        built = core::format::R2018Writer::TryBuild(in.source, *in.diags, transform);
     } else {
         built = core::format::R2004Writer::TryBuild(in.source, *in.diags, transform);
     }

@@ -51,9 +51,16 @@ std::shared_ptr<const TtfFont> TtfFont::LoadFromFile(const std::string& path, in
         in.open(std::filesystem::path(path), std::ios::binary);
     }
     if (!in) return nullptr;
-    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
-                                    std::istreambuf_iterator<char>());
-    if (bytes.empty()) return nullptr;
+
+    in.seekg(0, std::ios::end);
+    const std::streamoff total = in.tellg();
+    if (total <= 0) return nullptr;
+    in.seekg(0, std::ios::beg);
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(total));
+    in.read(reinterpret_cast<char*>(bytes.data()), total);
+    const std::streamsize got = in.gcount();
+    if (got <= 0) return nullptr;
+    if (got != total) bytes.resize(static_cast<std::size_t>(got));
     return LoadFromMemory(std::move(bytes), face_index);
 }
 

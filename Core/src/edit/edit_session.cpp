@@ -7,6 +7,8 @@
 #include <utility>
 
 #include "dwg/core/model/entities/lw_polyline.hpp"
+#include "dwg/core/model/entities/solid.hpp"
+#include "dwg/core/model/entities/table.hpp"
 
 namespace dwg::core::edit {
 namespace {
@@ -31,9 +33,44 @@ std::optional<EditCommand> InverseOf(const Entity& entity, const EditCommand& co
             if (command.kind == K::kSetScalar && command.key == "linetypeScale")
                 return EditCommand::SetScalar("linetypeScale",
                                               entity.Properties().LinetypeScale());
+
+            if (command.kind == K::kSetScalar &&
+                (command.key.rfind("row_height.", 0) == 0 ||
+                 command.key.rfind("column_width.", 0) == 0)) {
+                const auto* table = dynamic_cast<const Table*>(&entity);
+                const bool is_row = command.key.rfind("row_height.", 0) == 0;
+                const std::size_t prefix_len = is_row ? 11u : 13u;
+                int index = 0;
+                bool ok = table != nullptr && command.key.size() > prefix_len;
+                for (std::size_t i = prefix_len; ok && i < command.key.size(); ++i) {
+                    const char ch = command.key[i];
+                    if (ch < '0' || ch > '9') ok = false;
+                    else index = index * 10 + (ch - '0');
+                    if (index > 1000000) ok = false;
+                }
+                if (ok) {
+                    const auto& values = is_row ? table->RowHeights() : table->ColWidths();
+                    if (index >= 0 && static_cast<std::size_t>(index) < values.size()) {
+                        return EditCommand::SetScalar(
+                            command.key, values[static_cast<std::size_t>(index)]);
+                    }
+                }
+            }
+
+            if (command.kind == K::kSetScalar && command.key.size() == 9 &&
+                command.key.rfind("corner", 0) == 0 && command.key[6] >= '0' &&
+                command.key[6] <= '3' && command.key[7] == '.' &&
+                (command.key[8] == 'x' || command.key[8] == 'y')) {
+                const auto* solid = dynamic_cast<const SolidBase*>(&entity);
+                if (solid != nullptr) {
+                    const std::size_t corner = static_cast<std::size_t>(command.key[6] - '0');
+                    const auto& c = solid->Corners()[corner];
+                    return EditCommand::SetScalar(command.key,
+                                                  command.key[8] == 'x' ? c.x : c.y);
+                }
+            }
             for (const auto& row : entity.CustomProperties()) {
-                if (row.name != command.key) continue;
-                if (command.kind == K::kSetText)
+                if (row.name != command.key) continue;                if (command.kind == K::kSetText)
                     return EditCommand::SetText(command.key, row.value);
                 try {
                     return EditCommand::SetScalar(command.key, std::stod(row.value));

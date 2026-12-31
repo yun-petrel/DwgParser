@@ -68,6 +68,11 @@ using path_io::WriteWhole;
 
 core::objects::EditOp ToCore(const EditOp& op);
 
+[[nodiscard]] std::string ResolveAddEntityAttrs(
+    const core::objects::EditOp& op,
+    const std::map<std::string, std::uint64_t>& ltype_by_name,
+    core::objects::FrameContext* ctx);
+
 std::int16_t TypeCodeOf(EditOp::Kind kind);
 
 struct BlockHeaderIndex {
@@ -239,6 +244,7 @@ struct OpFlags {
     bool any_unsupported = false;
     bool has_layer = false;
     bool has_attr = false;
+    bool has_rename = false;
     bool has_transplant = false;
     bool has_table_clone = false;
     bool has_table_shrink = false;
@@ -249,9 +255,56 @@ struct OpFlags {
     bool has_layout_rename = false;
     bool has_layout_add = false;
     bool has_layout_delete = false;
+    bool has_add_layer = false;
+    bool has_delete_layer = false;
+    bool has_delete_block = false;
 };
 
 OpFlags ClassifyOps(const std::vector<EditOp>& ops, std::vector<OpOutcome>* outcomes);
+
+[[nodiscard]] std::string PlanLayerAdditions(
+    const core::Document& host_doc, std::span<const std::uint8_t> objects,
+    const std::vector<core::objects::ObjectFrame>& frames,
+    const std::map<std::uint64_t, std::size_t>& frame_by_handle,
+    core::DwgVersion version, const std::vector<EditOp>& ops,
+    const std::map<std::string, std::uint64_t>& ltype_by_name,
+    std::vector<OpOutcome>* outcomes,
+    std::map<std::uint64_t, std::vector<std::uint8_t>>* value_frames,
+    std::vector<ValueShift>* value_shifts,
+    std::vector<core::objects::EditOpsReport::Added>* added,
+    std::set<std::uint64_t>* used_new_handles, std::uint64_t* max_handle,
+    std::map<std::string, std::uint64_t>* layer_by_name,
+    std::set<std::uint64_t>* layer_record_handles,
+    std::set<std::uint64_t>* added_layer_handles);
+
+[[nodiscard]] std::string PlanSymbolDeletions(
+    const core::Document& host_doc, std::span<const std::uint8_t> objects,
+    const std::vector<core::objects::ObjectFrame>& frames,
+    const std::map<std::uint64_t, std::size_t>& frame_by_handle,
+    core::DwgVersion version, const std::vector<EditOp>& ops,
+    std::vector<OpOutcome>* outcomes, std::set<std::uint64_t>* pending_delete,
+    std::map<std::uint64_t, std::vector<std::uint8_t>>* value_frames,
+    std::vector<ValueShift>* value_shifts,
+    std::map<std::string, std::uint64_t>* layer_by_name,
+    std::set<std::uint64_t>* layer_record_handles);
+
+[[nodiscard]] std::string ApplyAddLayerRecordPatches(
+    const std::map<std::uint64_t, std::vector<edit_ops_detail::LayerRecordOp>>& ops_by_handle,
+    const std::map<std::uint64_t, std::vector<std::size_t>>& op_indices,
+    core::DwgVersion version, const std::set<std::uint64_t>& added_layer_handles,
+    std::vector<core::objects::EditOpsReport::Added>* added,
+    std::vector<OpOutcome>* outcomes);
+
+[[nodiscard]] std::string PlanSymbolRenames(
+    const core::Document& doc, std::span<const std::uint8_t> objects,
+    const std::vector<core::objects::ObjectFrame>& frames,
+    const std::map<std::uint64_t, std::size_t>& frame_by_handle, core::DwgVersion version,
+    std::uint16_t codepage, const std::vector<EditOp>& ops, std::vector<OpOutcome>* outcomes,
+    std::map<std::uint64_t, std::vector<std::uint8_t>>* rename_frames);
+
+[[nodiscard]] bool ApplyR2000RenameOps(
+    const std::string& source_path, const std::string& out_path,
+    const std::vector<EditOp>& ops, EditOpsResult* result, std::string* failure);
 
 [[nodiscard]] std::string RegisterValueOps(
     const std::vector<EditOp>& ops, std::vector<OpOutcome>* outcomes,

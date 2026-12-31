@@ -1,4 +1,5 @@
 #include "dwg/api/editor.hpp"
+#include "dwg/api/dimension_plan.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,12 +30,15 @@
 #include "dwg/core/model/entities/mleader.hpp"
 #include "dwg/core/model/entities/object_style_records.hpp"
 #include "dwg/core/model/entities/polyline_3d.hpp"
+#include "dwg/core/model/entities/spline.hpp"
 #include "dwg/core/model/entities/symbol_tables.hpp"
 #include "dwg/core/model/entities/text.hpp"
 #include "dwg/core/model/entities/wipeout.hpp"
 #include "dwg/core/model/matrix2d.hpp"
 #include "dwg/core/objects/entity_factory.hpp"
+#include "dwg/core/objects/nurbs_sampler.hpp"
 #include "dwg/rendering/lineweight.hpp"
+#include "dwg/rendering/shx_text_shapes.hpp"
 
 namespace dwg::api {
 namespace {
@@ -58,7 +62,21 @@ using dwg::core::edit::EditSession;
 Vec3 ToVec3(const Point& p) { return Vec3{p.x, p.y, p.z}; }
 Point ToPoint(const Vec3& v) { return Point{v.x, v.y, v.z}; }
 
-[[nodiscard]] bool PickSnapshotPolylineHit(const std::vector<Point>& vertices, bool closed,
+struct PickBulgeArc {
+    double cx = 0.0;
+    double cy = 0.0;
+    double r = 0.0;
+    double a0 = 0.0;
+    double sweep = 0.0;
+};
+
+[[nodiscard]] double PickNormAngle(double a);
+
+[[nodiscard]] bool PickBulgeArcFromSegment(const Point& a, const Point& b, double bulge,
+                                           PickBulgeArc* arc);
+
+[[nodiscard]] bool PickSnapshotPolylineHit(const std::vector<Point>& vertices,
+                                           const std::vector<double>& bulges, bool closed,
                                            const Point& probe, double tolerance,
                                            bool planar = false) {
     if (!(tolerance >= 0.0) || !std::isfinite(tolerance)) return false;
@@ -79,6 +97,24 @@ Point ToPoint(const Vec3& v) { return Point{v.x, v.y, v.z}; }
         if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z) ||
             !std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.z))
             continue;
+        const double bulge = i < bulges.size() ? bulges[i] : 0.0;
+        PickBulgeArc arc{};
+        if (std::isfinite(bulge) && bulge != 0.0 &&
+            PickBulgeArcFromSegment(a, b, bulge, &arc)) {
+            const double dcx = probe.x - arc.cx;
+            const double dcy = probe.y - arc.cy;
+            const double dc = std::hypot(dcx, dcy);
+            const double rel = PickNormAngle(std::atan2(dcy, dcx) - arc.a0);
+            const double d_xy =
+                (dc > 0.0 && rel <= arc.sweep + 1e-12)
+                    ? std::abs(dc - arc.r)
+                    : std::min(std::hypot(probe.x - a.x, probe.y - a.y),
+                               std::hypot(probe.x - b.x, probe.y - b.y));
+            if (d_xy > tolerance) continue;
+            if (planar) return true;
+            if (std::abs(probe.z - a.z) <= tolerance) return true;
+            continue;
+        }
         const double dx = b.x - a.x;
         const double dy = b.y - a.y;
         const double len2 = dx * dx + dy * dy;
@@ -108,6 +144,14 @@ Point ToPoint(const Vec3& v) { return Point{v.x, v.y, v.z}; }
 [[nodiscard]] bool IsVertexPolylineType(const std::string& type) {
     return type == "Polyline2D" || type == "Polyline3D";
 }
+
+struct PickQuad;
+[[nodiscard]] bool PickDimensionPointHit(const EntityInfo& e, double px, double py, double pz,
+                                         double tolerance, bool planar, bool* modeled);
+[[nodiscard]] bool PickDimensionContainedInQuad(const EntityInfo& e, const PickQuad& quad,
+                                                bool* modeled);
+[[nodiscard]] bool PickDimensionTouchesQuad(const EntityInfo& e, const PickQuad& quad,
+                                            bool* modeled);
 
 [[nodiscard]] double PlanarPickZ(const EntityInfo& e) {
     auto nonzero_finite = [](double v) { return std::isfinite(v) && v != 0.0; };
@@ -139,10 +183,20 @@ Point ToPoint(const Vec3& v) { return Point{v.x, v.y, v.z}; }
         const double scale = std::max(world_xforms[i].AvgScale(), kMinAvgScale);
         if (IsVertexPolylineType(e.type) && !e.vertices.empty()) {
 
-            if (PickSnapshotPolylineHit(e.vertices, e.closed, local, tolerance / scale,
-                                        planar))
+            if (PickSnapshotPolylineHit(e.vertices, e.bulges, e.closed, local,
+                                        tolerance / scale, planar))
                 hits.push_back(e.handle);
             continue;
+        }
+        if (e.type == "Dimension") {
+
+            bool dim_modeled = false;
+            const bool dim_hit = PickDimensionPointHit(e, local.x, local.y, local.z,
+                                                       tolerance / scale, planar, &dim_modeled);
+            if (dim_modeled) {
+                if (dim_hit) hits.push_back(e.handle);
+                continue;
+            }
         }
         if (planar) local.z = PlanarPickZ(e);
 
@@ -210,9 +264,20 @@ std::vector<std::uint64_t> Editor::Pick(Point at, double tolerance) const {
 
         if (info != nullptr && (info->is_erased || info->invisible)) continue;
         if (info != nullptr && IsVertexPolylineType(info->type) && !info->vertices.empty()) {
-            if (PickSnapshotPolylineHit(info->vertices, info->closed, at, tolerance))
+            if (PickSnapshotPolylineHit(info->vertices, info->bulges, info->closed, at,
+                                        tolerance))
                 hits.push_back(e->HandleId());
             continue;
+        }
+
+        if (info != nullptr && info->type == "Dimension") {
+            bool dim_modeled = false;
+            const bool dim_hit = PickDimensionPointHit(*info, at.x, at.y, at.z, tolerance,
+                                                       false, &dim_modeled);
+            if (dim_modeled) {
+                if (dim_hit) hits.push_back(e->HandleId());
+                continue;
+            }
         }
 
         if (e->HitTest(probe, tolerance)) hits.push_back(e->HandleId());
@@ -257,6 +322,31 @@ struct PickQuad {
     a = std::fmod(a, kPickTwoPi);
     if (a < 0.0) a += kPickTwoPi;
     return a;
+}
+
+[[nodiscard]] bool PickBulgeArcFromSegment(const Point& a, const Point& b, double bulge,
+                                           PickBulgeArc* arc) {
+    if (arc == nullptr || !std::isfinite(bulge) || bulge == 0.0) return false;
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double chord = std::hypot(dx, dy);
+    if (!(chord > 1e-15) || !std::isfinite(chord)) return false;
+    const double sweep_signed = 4.0 * std::atan(bulge);
+    const double r_signed = chord * (1.0 + bulge * bulge) / (4.0 * bulge);
+    const double h = chord * (1.0 - bulge * bulge) / (4.0 * bulge);
+    const double cx = (a.x + b.x) * 0.5 + (-dy / chord) * h;
+    const double cy = (a.y + b.y) * 0.5 + (dx / chord) * h;
+    const double r = std::abs(r_signed);
+    if (!(r > 0.0) || !std::isfinite(r) || !std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(sweep_signed))
+        return false;
+    const double start_angle = std::atan2(a.y - cy, a.x - cx);
+    arc->cx = cx;
+    arc->cy = cy;
+    arc->r = r;
+    arc->a0 = sweep_signed >= 0.0 ? start_angle : start_angle + sweep_signed;
+    arc->sweep = std::abs(sweep_signed);
+    return true;
 }
 
 [[nodiscard]] double PickOrientDist(PickP2 a, PickP2 b, PickP2 c) {
@@ -372,6 +462,16 @@ struct PickQuad {
     return PickPointInQuad(sample, q);
 }
 
+[[nodiscard]] bool PickSplineCurveSamples(const dwg::core::Spline& spline,
+                                          std::vector<PickP2>* out) {
+    if (out == nullptr) return false;
+    std::vector<Vec3> curve;
+    if (!spline.TrySampleCurve(128, &curve) || curve.size() < 2) return false;
+    out->reserve(curve.size());
+    for (const Vec3& p : curve) out->push_back(PickP2{p.x, p.y});
+    return true;
+}
+
 [[nodiscard]] bool PickCrossingGeometryHit(const dwg::core::Entity& entity,
                                            const PickQuad& quad, bool* modeled) {
     if (const auto* line = dynamic_cast<const dwg::core::Line*>(&entity)) {
@@ -429,6 +529,15 @@ struct PickQuad {
         }
         *modeled = true;
         return PickCircleArcTouchesQuad(PickP2{0.0, 0.0}, 1.0, a0, sweep, unit);
+    }
+    if (const auto* spline = dynamic_cast<const dwg::core::Spline*>(&entity)) {
+
+        std::vector<PickP2> pts;
+        if (!PickSplineCurveSamples(*spline, &pts)) return false;
+        *modeled = true;
+        for (std::size_t i = 0; i + 1 < pts.size(); ++i)
+            if (PickSegmentTouchesQuad(pts[i], pts[i + 1], quad)) return true;
+        return false;
     }
     if (const auto* poly = dynamic_cast<const dwg::core::LwPolyline*>(&entity)) {
         const auto& pts = poly->Points();
@@ -587,6 +696,15 @@ struct PickArcParams {
                               a0, sweep};
         return PickArcContainedInQuad(p, quad);
     }
+    if (const auto* spline = dynamic_cast<const dwg::core::Spline*>(&entity)) {
+
+        std::vector<PickP2> pts;
+        if (!PickSplineCurveSamples(*spline, &pts)) return false;
+        *modeled = true;
+        for (const PickP2& pt : pts)
+            if (!PickPointInQuad(pt, quad)) return false;
+        return true;
+    }
     if (const auto* poly = dynamic_cast<const dwg::core::LwPolyline*>(&entity)) {
         const auto& pts = poly->Points();
         const auto& bulges = poly->Bulges();
@@ -696,6 +814,7 @@ struct PickArcParams {
 }
 
 [[nodiscard]] bool PickSnapshotPolylineTouchesQuad(const std::vector<Point>& vertices,
+                                                   const std::vector<double>& bulges,
                                                    bool closed, const PickQuad& quad) {
     if (vertices.empty()) return false;
     if (vertices.size() == 1)
@@ -708,20 +827,278 @@ struct PickArcParams {
         if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) ||
             !std::isfinite(b.y))
             continue;
+        const double bulge = i < bulges.size() ? bulges[i] : 0.0;
+        PickBulgeArc arc{};
+        if (std::isfinite(bulge) && bulge != 0.0 &&
+            PickBulgeArcFromSegment(a, b, bulge, &arc)) {
+            if (PickCircleArcTouchesQuad(PickP2{arc.cx, arc.cy}, arc.r, arc.a0, arc.sweep,
+                                         quad))
+                return true;
+            continue;
+        }
         if (PickSegmentTouchesQuad(PickP2{a.x, a.y}, PickP2{b.x, b.y}, quad)) return true;
     }
     return false;
 }
 
 [[nodiscard]] bool PickSnapshotPolylineContainedInQuad(const std::vector<Point>& vertices,
-                                                       const PickQuad& quad) {
+                                                       const std::vector<double>& bulges,
+                                                       bool closed, const PickQuad& quad) {
     if (vertices.empty()) return false;
     for (const Point& p : vertices) {
         if (!std::isfinite(p.x) || !std::isfinite(p.y)) return false;
-        if (!PickPointInQuad(PickP2{p.x, p.y}, quad)) return false;
     }
+    if (vertices.size() == 1)
+        return PickPointInQuad(PickP2{vertices[0].x, vertices[0].y}, quad);
+    const std::size_t n = vertices.size();
+    const std::size_t seg_count = closed ? n : n - 1;
+    for (std::size_t i = 0; i < seg_count; ++i) {
+        const Point& a = vertices[i];
+        const Point& b = vertices[(i + 1) % n];
+        const double bulge = i < bulges.size() ? bulges[i] : 0.0;
+        PickBulgeArc arc{};
+        if (std::isfinite(bulge) && bulge != 0.0 &&
+            PickBulgeArcFromSegment(a, b, bulge, &arc)) {
 
+            const PickArcParams p{PickP2{arc.cx, arc.cy}, PickP2{arc.r, 0.0},
+                                  PickP2{0.0, arc.r}, arc.a0, arc.sweep};
+            if (!PickArcContainedInQuad(p, quad)) return false;
+            continue;
+        }
+
+        if (!PickPointInQuad(PickP2{a.x, a.y}, quad) ||
+            !PickPointInQuad(PickP2{b.x, b.y}, quad))
+            return false;
+    }
     return true;
+}
+
+constexpr double kPickDimEmFactorFallback = 1.3960631;
+
+struct PickDimTextBox {
+    PickP2 center{};
+    double axis_x = 1.0;
+    double axis_y = 0.0;
+    double half_w = 0.0;
+    double half_h = 0.0;
+    bool valid = false;
+};
+
+struct PickDimGeometry {
+    std::vector<std::pair<PickP2, PickP2>> segments;
+    std::vector<std::array<PickP2, 3>> triangles;
+    std::vector<PickP2> points;
+    PickDimTextBox text{};
+};
+
+[[nodiscard]] double PickPointSegmentDistance(PickP2 p, PickP2 a, PickP2 b) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double len2 = dx * dx + dy * dy;
+    double t = 0.0;
+    if (len2 > 1e-24 && std::isfinite(len2)) {
+        t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0);
+    }
+    return std::hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+[[nodiscard]] bool PickPointInConvexPoly(const PickP2* pts, std::size_t n, PickP2 p) {
+    if (pts == nullptr || n < 3) return false;
+    double area2 = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const PickP2& a = pts[i];
+        const PickP2& b = pts[(i + 1) % n];
+        area2 += a.x * b.y - b.x * a.y;
+    }
+    if (!(std::abs(area2) > 1e-18) || !std::isfinite(area2)) return false;
+    const double sign = area2 > 0.0 ? 1.0 : -1.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const PickP2& a = pts[i];
+        const PickP2& b = pts[(i + 1) % n];
+        const double eps = kPickTol * (1.0 + std::hypot(b.x - a.x, b.y - a.y));
+        if (PickOrientDist(a, b, p) * sign < -eps) return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool PickPointInTriangle(PickP2 p, const std::array<PickP2, 3>& tri) {
+    return PickPointInConvexPoly(tri.data(), 3, p);
+}
+
+[[nodiscard]] double PickDistToTextBox(PickP2 p, const PickDimTextBox& box) {
+    const double dx = p.x - box.center.x;
+    const double dy = p.y - box.center.y;
+    const double u = dx * box.axis_x + dy * box.axis_y;
+    const double v = -dx * box.axis_y + dy * box.axis_x;
+    const double du = std::max(std::abs(u) - box.half_w, 0.0);
+    const double dv = std::max(std::abs(v) - box.half_h, 0.0);
+    return std::hypot(du, dv);
+}
+
+[[nodiscard]] std::array<PickP2, 4> PickTextBoxCorners(const PickDimTextBox& box) {
+    const double ux = box.axis_x * box.half_w;
+    const double uy = box.axis_y * box.half_w;
+    const double vx = -box.axis_y * box.half_h;
+    const double vy = box.axis_x * box.half_h;
+    return {PickP2{box.center.x + ux + vx, box.center.y + uy + vy},
+            PickP2{box.center.x - ux + vx, box.center.y - uy + vy},
+            PickP2{box.center.x - ux - vx, box.center.y - uy - vy},
+            PickP2{box.center.x + ux - vx, box.center.y + uy - vy}};
+}
+
+[[nodiscard]] bool BuildPickDimGeometry(const EntityInfo& e, PickDimGeometry* g) {
+    const std::optional<DimensionPlan> plan = PlanDimension(e);
+    if (!plan.has_value()) return false;
+    for (const auto& seg : plan->lines) {
+        if (!std::isfinite(seg.a.x) || !std::isfinite(seg.a.y) ||
+            !std::isfinite(seg.b.x) || !std::isfinite(seg.b.y))
+            continue;
+        g->segments.emplace_back(PickP2{seg.a.x, seg.a.y}, PickP2{seg.b.x, seg.b.y});
+    }
+    for (const auto& ar : plan->arrows) {
+        const auto ring = DimensionArrowRing(ar, plan->arrow_length);
+        bool ok = true;
+        for (const auto& v : ring) {
+            if (!std::isfinite(v.x) || !std::isfinite(v.y)) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) continue;
+        g->triangles.push_back({PickP2{ring[0].x, ring[0].y}, PickP2{ring[1].x, ring[1].y},
+                                PickP2{ring[2].x, ring[2].y}});
+    }
+    const double th =
+        (e.dim_text_height > 0.0 && std::isfinite(e.dim_text_height)) ? e.dim_text_height : 2.5;
+    if (std::isfinite(plan->text_pos.x) && std::isfinite(plan->text_pos.y) &&
+        std::isfinite(plan->text_rotation)) {
+        const std::string render_text = DimensionRenderText(e);
+        const double half_w =
+            render_text.empty() ? 0.0 : DimensionTextHalfWidth(render_text, th);
+        if (!render_text.empty() && half_w > 0.0 && std::isfinite(half_w)) {
+            const double rot = plan->text_rotation;
+            const double ux = std::cos(rot);
+            const double uy = std::sin(rot);
+
+            const double em_factor = dwg::rendering::ShxTextShapes::kEmFactor;
+            const double lift =
+                0.5 * ((em_factor > 0.0 ? em_factor : kPickDimEmFactorFallback) - 1.0) * th;
+
+            const double back = lift + 0.1 * th;
+            g->text.center = PickP2{plan->text_pos.x + uy * back, plan->text_pos.y - ux * back};
+            g->text.axis_x = ux;
+            g->text.axis_y = uy;
+            g->text.half_w = half_w;
+            g->text.half_h = 0.6 * th;
+            g->text.valid = true;
+        }
+    }
+    for (const auto& v : e.vertices) {
+        if (!std::isfinite(v.x) || !std::isfinite(v.y)) continue;
+        g->points.push_back(PickP2{v.x, v.y});
+    }
+    return true;
+}
+
+[[nodiscard]] bool PickConvexPolyTouchesQuad(const PickP2* pts, std::size_t n,
+                                             const PickQuad& quad) {
+    for (std::size_t i = 0; i < n; ++i) {
+        if (PickPointInQuad(pts[i], quad)) return true;
+    }
+    for (int j = 0; j < 4; ++j) {
+        if (PickPointInConvexPoly(pts, n, quad.p[static_cast<std::size_t>(j)])) return true;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const PickP2 a = pts[i];
+        const PickP2 b = pts[(i + 1) % n];
+        for (int j = 0; j < 4; ++j) {
+            if (PickSegmentsIntersect(a, b, quad.p[static_cast<std::size_t>(j)],
+                                      quad.p[static_cast<std::size_t>((j + 1) % 4)]))
+                return true;
+        }
+    }
+    return false;
+}
+
+bool PickDimensionPointHit(const EntityInfo& e, double px, double py, double pz, double tolerance,
+                           bool planar, bool* modeled) {
+    if (modeled != nullptr) *modeled = false;
+    if (!(tolerance >= 0.0) || !std::isfinite(tolerance)) return false;
+    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return false;
+    PickDimGeometry g;
+    if (!BuildPickDimGeometry(e, &g)) return false;
+    if (modeled != nullptr) *modeled = true;
+    if (!planar) {
+
+        const double elev = std::isfinite(e.elevation) ? e.elevation : 0.0;
+        if (std::abs(pz - elev) > tolerance) return false;
+    }
+    const PickP2 p{px, py};
+    for (const auto& seg : g.segments) {
+        if (PickPointSegmentDistance(p, seg.first, seg.second) <= tolerance) return true;
+    }
+    for (const auto& tri : g.triangles) {
+        if (PickPointInTriangle(p, tri)) return true;
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (PickPointSegmentDistance(p, tri[i], tri[(i + 1) % 3]) <= tolerance) return true;
+        }
+    }
+    if (g.text.valid && PickDistToTextBox(p, g.text) <= tolerance) return true;
+    for (const auto& v : g.points) {
+        if (std::hypot(p.x - v.x, p.y - v.y) <= tolerance) return true;
+    }
+    return false;
+}
+
+bool PickDimensionContainedInQuad(const EntityInfo& e, const PickQuad& quad, bool* modeled) {
+    if (modeled != nullptr) *modeled = false;
+    PickDimGeometry g;
+    if (!BuildPickDimGeometry(e, &g)) return false;
+    if (modeled != nullptr) *modeled = true;
+    bool any = false;
+    for (const auto& seg : g.segments) {
+        any = true;
+        if (!PickPointInQuad(seg.first, quad) || !PickPointInQuad(seg.second, quad)) return false;
+    }
+    for (const auto& tri : g.triangles) {
+        any = true;
+        for (const PickP2& v : tri) {
+            if (!PickPointInQuad(v, quad)) return false;
+        }
+    }
+    if (g.text.valid) {
+        any = true;
+        const auto corners = PickTextBoxCorners(g.text);
+        for (const PickP2& c : corners) {
+            if (!PickPointInQuad(c, quad)) return false;
+        }
+    }
+    for (const PickP2& v : g.points) {
+        any = true;
+        if (!PickPointInQuad(v, quad)) return false;
+    }
+    return any;
+}
+
+bool PickDimensionTouchesQuad(const EntityInfo& e, const PickQuad& quad, bool* modeled) {
+    if (modeled != nullptr) *modeled = false;
+    PickDimGeometry g;
+    if (!BuildPickDimGeometry(e, &g)) return false;
+    if (modeled != nullptr) *modeled = true;
+    for (const auto& seg : g.segments) {
+        if (PickSegmentTouchesQuad(seg.first, seg.second, quad)) return true;
+    }
+    for (const auto& tri : g.triangles) {
+        if (PickConvexPolyTouchesQuad(tri.data(), 3, quad)) return true;
+    }
+    if (g.text.valid) {
+        const auto corners = PickTextBoxCorners(g.text);
+        if (PickConvexPolyTouchesQuad(corners.data(), 4, quad)) return true;
+    }
+    for (const PickP2& v : g.points) {
+        if (PickPointInQuad(v, quad)) return true;
+    }
+    return false;
 }
 
 }
@@ -765,11 +1142,31 @@ std::vector<std::uint64_t> Editor::PickBoxWorld(
             continue;
         }
         const bool snapshot_poly = IsVertexPolylineType(e.type) && !e.vertices.empty();
+
+        if (e.type == "Dimension") {
+            const std::optional<BlockXform> inv_dim = world_xforms[i].Inverse();
+            if (inv_dim.has_value()) {
+                const PickQuad dim_quad = PickLocalSelectionQuad(*inv_dim, box);
+                bool dim_modeled = false;
+                const bool dim_hit =
+                    mode == PickBoxMode::kWindow
+                        ? PickDimensionContainedInQuad(e, dim_quad, &dim_modeled)
+                        : PickDimensionTouchesQuad(e, dim_quad, &dim_modeled);
+                if (dim_modeled) {
+                    if (dim_hit) hits.push_back(e.handle);
+                    continue;
+                }
+            }
+        }
         dwg::core::Box3 local = core_e->Bounds();
         if (snapshot_poly) {
 
             local = dwg::core::Box3{};
-            for (const Point& v : e.vertices) local.Add(Vec3{v.x, v.y, v.z});
+            const Bounds ext = e.Extents();
+            if (ext.valid) {
+                local.Add(Vec3{ext.min_x, ext.min_y, ext.min_z});
+                local.Add(Vec3{ext.max_x, ext.max_y, ext.max_z});
+            }
         }
         if (!local.IsValid()) continue;
 
@@ -808,7 +1205,8 @@ std::vector<std::uint64_t> Editor::PickBoxWorld(
             bool contained = false;
             if (snapshot_poly) {
                 modeled = true;
-                contained = PickSnapshotPolylineContainedInQuad(e.vertices, local_quad);
+                contained = PickSnapshotPolylineContainedInQuad(e.vertices, e.bulges, e.closed,
+                                                                local_quad);
             } else {
                 contained = PickWindowGeometryContained(*core_e, local_quad, &modeled);
             }
@@ -831,7 +1229,7 @@ std::vector<std::uint64_t> Editor::PickBoxWorld(
         bool exact_hit = false;
         if (snapshot_poly) {
             modeled = true;
-            exact_hit = PickSnapshotPolylineTouchesQuad(e.vertices, e.closed, local_quad);
+            exact_hit = PickSnapshotPolylineTouchesQuad(e.vertices, e.bulges, e.closed, local_quad);
         } else {
             exact_hit = PickCrossingGeometryHit(*core_e, local_quad, &modeled);
         }
@@ -2137,6 +2535,15 @@ std::uint64_t Editor::CreateDimension(const std::string& dim_kind,
     if (!dim) return 0;
     dim->SetSubtype(subtype);
     for (const auto& pt : pts) dim->AddPoint(Vec3{pt[0], pt[1], 0.0});
+
+    if (subtype == dwg::core::DimSubtype::kLinear && pts.size() >= 2) {
+        if (auto* lin = dynamic_cast<dwg::core::DimensionLinear*>(dim)) {
+            const double dx = std::fabs(pts[1][0] - pts[0][0]);
+            const double dy = std::fabs(pts[1][1] - pts[0][1]);
+            const bool vertical = dx <= 1e-9 * (dy > 1.0 ? dy : 1.0) && dy > 1e-9;
+            lin->SetDimRotation(vertical ? 1.5707963267948966 : 0.0);
+        }
+    }
     dim->SetTextMid(dwg::core::Vec2{text_x, text_y});
     dim->SetMeasurement(measurement);
     if (layer_handle != 0) dim->SetLayerHandle(layer_handle);

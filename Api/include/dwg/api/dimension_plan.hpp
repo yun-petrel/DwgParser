@@ -103,6 +103,8 @@ struct DimensionDisplayParams {
 
 [[nodiscard]] std::string DimensionTextRendered(const EntityInfo& e);
 
+[[nodiscard]] EntityInfo DimRenderInfo(const Database& db, const EntityInfo& dim);
+
 [[nodiscard]] std::vector<DimensionSegment> NotchAroundTextBox(
     const std::vector<DimensionSegment>& segs, const Point& center, double rotation,
     const std::string& text, double text_height, double gap);

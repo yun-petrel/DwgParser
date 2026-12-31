@@ -137,6 +137,19 @@ EditStatus SolidBase::Apply(const edit::EditCommand& command) {
         MarkModelEdited();
         return EditStatus::Success();
     }
+    if (command.key.size() == 9 && command.key.rfind("corner", 0) == 0 &&
+        command.key[6] >= '0' && command.key[6] <= '3' && command.key[7] == '.' &&
+        (command.key[8] == 'x' || command.key[8] == 'y')) {
+
+        if (!std::isfinite(command.scalar)) {
+            return EditStatus::Fail("SOLID 角点坐标非有限");
+        }
+        const std::size_t corner = static_cast<std::size_t>(command.key[6] - '0');
+        if (command.key[8] == 'x') corners_[corner].x = command.scalar;
+        else corners_[corner].y = command.scalar;
+        MarkModelEdited();
+        return EditStatus::Success();
+    }
     return EditStatus::Fail("SOLID/TRACE 不认识数值键: " + command.key);
 }
 

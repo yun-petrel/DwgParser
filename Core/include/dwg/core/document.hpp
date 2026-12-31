@@ -72,6 +72,9 @@ public:
     [[nodiscard]] const format::HeaderVars& HeaderVars() const noexcept { return header_vars_; }
     void SetHeaderVars(format::HeaderVars v) noexcept { header_vars_ = v; }
 
+    [[nodiscard]] const format::HvBag& HeaderVarBag() const noexcept { return header_var_bag_; }
+    void SetHeaderVarBag(format::HvBag bag) { header_var_bag_ = std::move(bag); }
+
     [[nodiscard]] const format::ClassTable& ClassTable() const noexcept { return classes_; }
 
     [[nodiscard]] const std::vector<std::unique_ptr<Entity>>& Entities() const noexcept {
@@ -267,6 +270,7 @@ private:
     std::uint32_t system_area_address_ = 0;
     std::vector<format::Section> sections_;
     format::HeaderVars header_vars_{};
+    format::HvBag header_var_bag_{};
     format::ClassTable classes_;
     std::vector<std::unique_ptr<Entity>> entities_;
     EntityHandle handle_high_water_ = 0;

@@ -9,6 +9,7 @@
 
 #include "dwg/api/block_expand.hpp"
 #include "dwg/api/database.hpp"
+#include "dwg/rendering/device_factory.hpp"
 #include "dwg/rendering/svg_device.hpp"
 
 namespace dwg::api {
@@ -21,7 +22,6 @@ using svg_internal::FrameBoxOf;
 using svg_internal::kMargin;
 using svg_internal::kScale;
 using svg_internal::ProjectAll;
-using svg_internal::SvgDevice;
 
 bool NameHasPrefixCi(const std::string& name, std::string_view prefix) noexcept {
     if (name.size() < prefix.size()) return false;
@@ -210,18 +210,19 @@ std::string RenderSvgLayoutPageImpl(std::span<const EntityInfo> entities,
     vp.output_height = content_h * svg_scale + 2.0 * kMargin;
     vp.scale = svg_scale;
 
-    SvgDevice dev;
-    dev.SetDarkBackground(dark);
-    dev.SetPointMarker(dwg::rendering::PointMarkerFromPdmode(pdmode));
-    dev.BeginPass(vp);
+    dwg::rendering::RenderOptions options;
+    options.dark = dark;
+    options.point_mode = pdmode;
+    auto dev = dwg::rendering::CreateSvgDevice(options);
+    dev->BeginPass(vp);
 
-    EmitLayoutPage(dev, *plan, out, svg_scale, dark, pdmode);
-    dev.EndPass();
+    EmitLayoutPage(*dev, *plan, out, svg_scale, dark, pdmode);
+    dev->EndPass();
 
-    out.elements = dev.ElementCount();
+    out.elements = dev->ElementCount();
     out.scale = svg_scale;
     out.margin = kMargin;
-    return dev.Result();
+    return dev->Result();
 }
 
 }

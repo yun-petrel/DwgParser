@@ -68,6 +68,8 @@ bool Project(const EntityInfo& e, SvgShape shape, DrawDevice& dev, Stroke stroke
 
 void Accumulate(const EntityInfo& e, SvgShape shape, Box3& box, FramePoints* pts);
 
+bool SampleFitSplinePoints(const EntityInfo& e, std::vector<Vec2>* out);
+
 void AnchorDegenerateBox(Box3& box);
 
 Box3 FrameBoxOf(std::span<const EntityInfo> entities, std::span<const SvgShape> shapes,

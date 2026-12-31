@@ -9,6 +9,7 @@
 #include "dwg/api/pdf_export.hpp"
 #include "dwg/api/png_export.hpp"
 #include "dwg/api/svg_export.hpp"
+#include "dwg/rendering/device_factory.hpp"
 #include "dwg/rendering/pdf_device.hpp"
 #include "dwg/rendering/png_encoder.hpp"
 #include "dwg/rendering/raster_device.hpp"
@@ -84,18 +85,19 @@ std::string BuildPdfString(const Database& db, SvgRenderStats& out,
         !std::isnan(point_size)
             ? PointMarkerRadiusWorld(point_size, box.IsValid() ? box.Height() : 0.0)
             : std::numeric_limits<double>::quiet_NaN();
-    dwg::rendering::PdfDevice dev;
-    dev.SetDarkBackground(dark);
-    dev.SetPointMarker(dwg::rendering::PointMarkerFromPdmode(pdmode));
-    dev.BeginPass(vp);
-    ProjectAll(render_entities, shapes, dev, out, pdf_scale, dark, pdmode,
+    dwg::rendering::RenderOptions options;
+    options.dark = dark;
+    options.point_mode = pdmode;
+    auto dev = dwg::rendering::CreatePdfDevice(options);
+    dev->BeginPass(vp);
+    ProjectAll(render_entities, shapes, *dev, out, pdf_scale, dark, pdmode,
                marker_radius_override);
-    dev.EndPass();
+    dev->EndPass();
 
-    out.elements = dev.ElementCount();
+    out.elements = dev->ElementCount();
     out.scale = pdf_scale;
     out.margin = kMargin;
-    return dev.Result();
+    return dev->Result();
 }
 
 bool WritePdfWithLayerFilter(const Database& db, const std::string& path,
@@ -199,19 +201,20 @@ bool RenderRgbCore(const Database& db, int width, int height, const Bounds* worl
         sized_point_marker ? PointMarkerRadiusWorld(point_size, box.IsValid() ? box.Height() : 0.0)
                            : std::numeric_limits<double>::quiet_NaN();
 
-    RasterDevice dev(w, h);
-    dev.SetDarkBackground(dark);
-    dev.SetPointMarker(dwg::rendering::PointMarkerFromPdmode(pdmode));
+    dwg::rendering::RenderOptions options;
+    options.dark = dark;
+    options.point_mode = pdmode;
 
-    dev.SetLineweightDisplay(show_lineweight);
-    dev.BeginPass(vp);
-    ProjectAll(render_entities, shapes, dev, out, scale, dark, pdmode, marker_radius_override);
-    dev.EndPass();
+    options.lineweight_display = show_lineweight;
+    auto dev = dwg::rendering::CreateRasterDevice(w, h, options);
+    dev->BeginPass(vp);
+    ProjectAll(render_entities, shapes, *dev, out, scale, dark, pdmode, marker_radius_override);
+    dev->EndPass();
 
-    out.elements = dev.ElementCount();
+    out.elements = dev->ElementCount();
     out.scale = scale;
     out.margin = 0.0;
-    *out_rgb = dev.Rgb();
+    *out_rgb = dev->Rgb();
     return true;
 }
 
@@ -326,17 +329,18 @@ std::string RenderPdfLayoutPageCore(const svg_internal::LayoutPagePlan& plan,
     vp.output_height = content_h * pdf_scale + 2.0 * kMargin;
     vp.scale = pdf_scale;
 
-    dwg::rendering::PdfDevice dev;
-    dev.SetDarkBackground(dark);
-    dev.SetPointMarker(dwg::rendering::PointMarkerFromPdmode(pdmode));
-    dev.BeginPass(vp);
-    svg_internal::EmitLayoutPage(dev, plan, out, pdf_scale, dark, pdmode);
-    dev.EndPass();
+    dwg::rendering::RenderOptions options;
+    options.dark = dark;
+    options.point_mode = pdmode;
+    auto dev = dwg::rendering::CreatePdfDevice(options);
+    dev->BeginPass(vp);
+    svg_internal::EmitLayoutPage(*dev, plan, out, pdf_scale, dark, pdmode);
+    dev->EndPass();
 
-    out.elements = dev.ElementCount();
+    out.elements = dev->ElementCount();
     out.scale = pdf_scale;
     out.margin = kMargin;
-    return dev.Result();
+    return dev->Result();
 }
 
 bool RenderPngLayoutPage(std::span<const EntityInfo> entities,
@@ -403,17 +407,18 @@ bool RenderPngLayoutPageCore(const svg_internal::LayoutPagePlan& plan, SvgRender
     vp.scale = 0.0;
     const double scale = dwg::rendering::ViewTransform::From(vp).Scale();
 
-    dwg::rendering::RasterDevice dev(w, h);
-    dev.SetDarkBackground(dark);
-    dev.SetPointMarker(dwg::rendering::PointMarkerFromPdmode(pdmode));
-    dev.BeginPass(vp);
-    svg_internal::EmitLayoutPage(dev, plan, out, scale, dark, pdmode);
-    dev.EndPass();
+    dwg::rendering::RenderOptions options;
+    options.dark = dark;
+    options.point_mode = pdmode;
+    auto dev = dwg::rendering::CreateRasterDevice(w, h, options);
+    dev->BeginPass(vp);
+    svg_internal::EmitLayoutPage(*dev, plan, out, scale, dark, pdmode);
+    dev->EndPass();
 
-    out.elements = dev.ElementCount();
+    out.elements = dev->ElementCount();
     out.scale = scale;
     out.margin = 0.0;
-    out_rgb = dev.Rgb();
+    out_rgb = dev->Rgb();
     return true;
 }
 

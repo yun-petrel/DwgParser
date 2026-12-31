@@ -7,18 +7,21 @@
 #include "utf8_path.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 
 #include "dwg/core/document.hpp"
 #include "dwg/core/format/summary_info.hpp"
 #include "dwg/core/model/entities/mtext.hpp"
 #include "dwg/core/model/entities/object_style_records.hpp"
 #include "dwg/core/model/entities/object_records.hpp"
+#include "dwg/core/model/entities/spline.hpp"
 #include "dwg/core/model/entities/symbol_tables.hpp"
 #include "dwg/core/model/entities/text.hpp"
 #include "dwg/rendering/aci_palette.hpp"
@@ -206,6 +209,308 @@ ModelDocViewStyleNames CollectModelDocViewStyleNames(
 
 }
 
+namespace {
+
+bool SplineNurbsCanEvaluate(int degree, std::size_t ctrl_count, std::size_t knot_count) {
+    return degree >= 1 && ctrl_count >= static_cast<std::size_t>(degree + 1) &&
+           knot_count == ctrl_count + static_cast<std::size_t>(degree) + 1;
+}
+
+Point SplineDeBoor3(const std::vector<Point>& ctrl, const std::vector<double>& weights,
+                    bool weighted, const std::vector<double>& knots, int degree, double t) {
+    int k = degree;
+    for (int i = degree; i < static_cast<int>(knots.size()) - degree - 1; ++i) {
+        if (t >= knots[static_cast<std::size_t>(i)] &&
+            t < knots[static_cast<std::size_t>(i + 1)]) {
+            k = i;
+            break;
+        }
+    }
+    if (t >= knots[knots.size() - static_cast<std::size_t>(degree) - 1])
+        k = static_cast<int>(knots.size()) - degree - 2;
+    const int p = degree;
+    std::vector<double> dx(static_cast<std::size_t>(p) + 1);
+    std::vector<double> dy(static_cast<std::size_t>(p) + 1);
+    std::vector<double> dz(static_cast<std::size_t>(p) + 1);
+    std::vector<double> dw(static_cast<std::size_t>(p) + 1);
+    for (int j = 0; j <= p; ++j) {
+        const int idx = k - p + j;
+        const double w = weighted ? weights[static_cast<std::size_t>(idx)] : 1.0;
+        const Point& c = ctrl[static_cast<std::size_t>(idx)];
+        dx[static_cast<std::size_t>(j)] = c.x * w;
+        dy[static_cast<std::size_t>(j)] = c.y * w;
+        dz[static_cast<std::size_t>(j)] = c.z * w;
+        dw[static_cast<std::size_t>(j)] = w;
+    }
+    for (int r = 1; r <= p; ++r) {
+        for (int j = p; j >= r; --j) {
+            const int i = k - p + j;
+            const double denom = knots[static_cast<std::size_t>(i + p - r + 1)] -
+                                 knots[static_cast<std::size_t>(i)];
+            const double alpha =
+                denom > 0.0 ? (t - knots[static_cast<std::size_t>(i)]) / denom : 0.0;
+            const auto jj = static_cast<std::size_t>(j);
+            const auto jm1 = static_cast<std::size_t>(j - 1);
+            dx[jj] = (1.0 - alpha) * dx[jm1] + alpha * dx[jj];
+            dy[jj] = (1.0 - alpha) * dy[jm1] + alpha * dy[jj];
+            dz[jj] = (1.0 - alpha) * dz[jm1] + alpha * dz[jj];
+            dw[jj] = (1.0 - alpha) * dw[jm1] + alpha * dw[jj];
+        }
+    }
+    const double w0 = dw[static_cast<std::size_t>(p)];
+    if (weighted && std::fabs(w0) > 1e-12) {
+        return Point{dx[static_cast<std::size_t>(p)] / w0,
+                     dy[static_cast<std::size_t>(p)] / w0,
+                     dz[static_cast<std::size_t>(p)] / w0};
+    }
+    return Point{dx[static_cast<std::size_t>(p)], dy[static_cast<std::size_t>(p)],
+                 dz[static_cast<std::size_t>(p)]};
+}
+
+bool SplineTightBounds(const EntityInfo& e, Bounds* out) {
+    if (out == nullptr || e.type != "Spline" || !e.spline_nurbs) return false;
+    const auto& ctrl = e.vertices;
+    const int degree = e.spline_degree;
+    const auto& knots = e.spline_knots;
+    if (!SplineNurbsCanEvaluate(degree, ctrl.size(), knots.size())) return false;
+    const int m = static_cast<int>(knots.size()) - 1;
+    const double u0 = knots[static_cast<std::size_t>(degree)];
+    const double u1 = knots[static_cast<std::size_t>(m - degree)];
+    if (!(u1 > u0) || !std::isfinite(u0) || !std::isfinite(u1)) return false;
+    bool weighted = e.spline_rational && e.spline_weights.size() == ctrl.size();
+    for (const double w : e.spline_weights)
+        if (!std::isfinite(w) || w <= 0.0) weighted = false;
+    const int spans = m - 2 * degree;
+    if (spans < 1) return false;
+    constexpr int kStepsPerSpan = 128;
+    const int total = spans * kStepsPerSpan;
+    Bounds b;
+    for (int s = 0; s <= total; ++s) {
+        const double t = u0 + (u1 - u0) * static_cast<double>(s) / total;
+        const Point p = SplineDeBoor3(ctrl, e.spline_weights, weighted, knots, degree, t);
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+        if (!b.valid) {
+            b.valid = true;
+            b.min_x = b.max_x = p.x;
+            b.min_y = b.max_y = p.y;
+            b.min_z = b.max_z = p.z;
+            continue;
+        }
+        b.min_x = std::min(b.min_x, p.x);
+        b.max_x = std::max(b.max_x, p.x);
+        b.min_y = std::min(b.min_y, p.y);
+        b.max_y = std::max(b.max_y, p.y);
+        b.min_z = std::min(b.min_z, p.z);
+        b.max_z = std::max(b.max_z, p.z);
+    }
+    if (!b.valid) return false;
+    *out = b;
+    return true;
+}
+
+bool SplineFitEigen3(double a[3][3], double v[3][3]) {
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) v[i][j] = (i == j) ? 1.0 : 0.0;
+    }
+    for (int iter = 0; iter < 64; ++iter) {
+        const double off = a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2] +
+                           a[1][0] * a[1][0] + a[2][0] * a[2][0] + a[2][1] * a[2][1];
+        const double diag = a[0][0] * a[0][0] + a[1][1] * a[1][1] + a[2][2] * a[2][2];
+        if (off <= 1e-30 * std::max(1.0, diag)) break;
+        for (int p = 0; p < 3; ++p) {
+            for (int q = p + 1; q < 3; ++q) {
+                if (std::fabs(a[p][q]) <= 1e-300) continue;
+                const double tau = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+                const double t = (tau >= 0.0 ? 1.0 : -1.0) /
+                                 (std::fabs(tau) + std::sqrt(1.0 + tau * tau));
+                const double c = 1.0 / std::sqrt(1.0 + t * t);
+                const double s = t * c;
+                for (int k = 0; k < 3; ++k) {
+                    const double akp = a[k][p], akq = a[k][q];
+                    a[k][p] = c * akp - s * akq;
+                    a[k][q] = s * akp + c * akq;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    const double apk = a[p][k], aqk = a[q][k];
+                    a[p][k] = c * apk - s * aqk;
+                    a[q][k] = s * apk + c * aqk;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    const double vkp = v[k][p], vkq = v[k][q];
+                    v[k][p] = c * vkp - s * vkq;
+                    v[k][q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool SplineFitExtents(const EntityInfo& e, Bounds* out) {
+    if (out == nullptr || e.type != "Spline" || e.spline_nurbs) return false;
+
+    const auto& fit_pts = e.spline_fit_points;
+    if (fit_pts.size() < 2 || fit_pts.size() > 256) return false;
+    std::vector<dwg::core::Vec3> fit;
+    fit.reserve(fit_pts.size());
+    for (const auto& p : fit_pts) fit.push_back(dwg::core::Vec3{p.x, p.y, p.z});
+    const auto to_vec = [](const Point& p) {
+        return dwg::core::Vec3{p.x, p.y, p.z};
+    };
+    std::vector<dwg::core::Vec3> ctrl;
+    std::vector<double> knots;
+    if (!dwg::core::FitSplineCubicCurve(fit, to_vec(e.spline_begin_tangent),
+                                        to_vec(e.spline_end_tangent), &ctrl, &knots)) {
+        return false;
+    }
+    if (ctrl.size() < 4 || knots.size() != ctrl.size() + 4) return false;
+    constexpr int kDegree = 3;
+    const double u0 = knots[kDegree];
+    const double u1 = knots[ctrl.size()];
+    if (!std::isfinite(u0) || !std::isfinite(u1) || !(u1 > u0)) return false;
+    std::vector<Point> ctrl_pts;
+    ctrl_pts.reserve(ctrl.size());
+    for (const auto& p : ctrl) ctrl_pts.push_back(Point{p.x, p.y, p.z});
+    std::vector<Point> deriv_ctrl;
+    deriv_ctrl.reserve(ctrl.size() - 1);
+    for (std::size_t i = 0; i + 1 < ctrl.size(); ++i) {
+        const double denom = knots[i + 4] - knots[i + 1];
+        const double s = denom > 0.0 ? static_cast<double>(kDegree) / denom : 0.0;
+        deriv_ctrl.push_back(Point{s * (ctrl[i + 1].x - ctrl[i].x),
+                                   s * (ctrl[i + 1].y - ctrl[i].y),
+                                   s * (ctrl[i + 1].z - ctrl[i].z)});
+    }
+    std::vector<double> deriv_knots(knots.begin() + 1, knots.end() - 1);
+    constexpr int kMaxAttempts = 10;
+    int sample_count = 9;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+        std::vector<Point> pts(static_cast<std::size_t>(sample_count));
+        std::vector<Point> ders(static_cast<std::size_t>(sample_count));
+        double mean[3] = {0.0, 0.0, 0.0};
+        for (int i = 0; i < sample_count; ++i) {
+            const double t =
+                u0 + (u1 - u0) * static_cast<double>(i) /
+                         static_cast<double>(sample_count - 1);
+            const Point p = SplineDeBoor3(ctrl_pts, {}, false, knots, kDegree, t);
+            const Point d = SplineDeBoor3(deriv_ctrl, {}, false, deriv_knots,
+                                          kDegree - 1, t);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+                !std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z)) {
+                return false;
+            }
+            pts[static_cast<std::size_t>(i)] = p;
+            ders[static_cast<std::size_t>(i)] = d;
+            mean[0] += p.x;
+            mean[1] += p.y;
+            mean[2] += p.z;
+        }
+        for (double& m : mean) m /= static_cast<double>(sample_count);
+        double cov[3][3] = {};
+        for (const auto& p : pts) {
+            const double dx = p.x - mean[0], dy = p.y - mean[1], dz = p.z - mean[2];
+            cov[0][0] += dx * dx;
+            cov[0][1] += dx * dy;
+            cov[0][2] += dx * dz;
+            cov[1][0] += dy * dx;
+            cov[1][1] += dy * dy;
+            cov[1][2] += dy * dz;
+            cov[2][0] += dz * dx;
+            cov[2][1] += dz * dy;
+            cov[2][2] += dz * dz;
+        }
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                cov[r][c] /= static_cast<double>(sample_count);
+        double v[3][3];
+        SplineFitEigen3(cov, v);
+        int order[3] = {0, 1, 2};
+        const double eig[3] = {cov[0][0], cov[1][1], cov[2][2]};
+        std::stable_sort(order, order + 3, [&](int lhs, int rhs) {
+            return eig[lhs] > eig[rhs];
+        });
+        double axes[3][3];
+        for (int a = 0; a < 3; ++a)
+            for (int k = 0; k < 3; ++k) axes[a][k] = v[k][order[a]];
+        const double step = (u1 - u0) / static_cast<double>(sample_count - 1);
+        double lo[3], hi[3];
+        bool accept = true;
+        for (int a = 0; a < 3; ++a) {
+            const double* q = axes[a];
+            int imin = 0, imax = 0;
+            double proj_min = (pts[0].x - mean[0]) * q[0] + (pts[0].y - mean[1]) * q[1] +
+                              (pts[0].z - mean[2]) * q[2];
+            double proj_max = proj_min;
+            for (int i = 1; i < sample_count; ++i) {
+                const double pr = (pts[i].x - mean[0]) * q[0] +
+                                  (pts[i].y - mean[1]) * q[1] +
+                                  (pts[i].z - mean[2]) * q[2];
+                if (pr < proj_min) {
+                    proj_min = pr;
+                    imin = i;
+                }
+                if (pr > proj_max) {
+                    proj_max = pr;
+                    imax = i;
+                }
+            }
+            double a_lo = proj_min, a_hi = proj_max;
+            if (imin != 0 && imin != sample_count - 1) {
+                const double dv = ders[imin].x * q[0] + ders[imin].y * q[1] +
+                                  ders[imin].z * q[2];
+                a_lo -= 2.0 * step * std::fabs(dv);
+            }
+            if (imax != 0 && imax != sample_count - 1) {
+                const double dv = ders[imax].x * q[0] + ders[imax].y * q[1] +
+                                  ders[imax].z * q[2];
+                a_hi += 2.0 * step * std::fabs(dv);
+            }
+            const double width = a_hi - a_lo;
+            const double exp_lo = a_lo - 0.01 * width;
+            const double exp_hi = a_hi + 0.01 * width;
+            const double growth = (proj_min - exp_lo) + (exp_hi - proj_max);
+            if (growth > 0.125 * (proj_max - proj_min) + 1e-12) accept = false;
+            lo[a] = exp_lo;
+            hi[a] = exp_hi;
+        }
+        if (!accept && attempt + 1 < kMaxAttempts) {
+            sample_count = sample_count * 2 - 1;
+            continue;
+        }
+        Bounds b;
+        for (int mask = 0; mask < 8; ++mask) {
+            const double s0 = (mask & 1) ? hi[0] : lo[0];
+            const double s1 = (mask & 2) ? hi[1] : lo[1];
+            const double s2 = (mask & 4) ? hi[2] : lo[2];
+            const double x = mean[0] + s0 * axes[0][0] + s1 * axes[1][0] +
+                             s2 * axes[2][0];
+            const double y = mean[1] + s0 * axes[0][1] + s1 * axes[1][1] +
+                             s2 * axes[2][1];
+            const double z = mean[2] + s0 * axes[0][2] + s1 * axes[1][2] +
+                             s2 * axes[2][2];
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+            if (!b.valid) {
+                b.valid = true;
+                b.min_x = b.max_x = x;
+                b.min_y = b.max_y = y;
+                b.min_z = b.max_z = z;
+                continue;
+            }
+            b.min_x = std::min(b.min_x, x);
+            b.max_x = std::max(b.max_x, x);
+            b.min_y = std::min(b.min_y, y);
+            b.max_y = std::max(b.max_y, y);
+            b.min_z = std::min(b.min_z, z);
+            b.max_z = std::max(b.max_z, z);
+        }
+        if (!b.valid) return false;
+        *out = b;
+        return true;
+    }
+    return false;
+}
+
+}
+
 Bounds EntityInfo::Extents() const {
     Bounds b;
     auto add = [&b](const Point& p) {
@@ -224,31 +529,79 @@ Bounds EntityInfo::Extents() const {
         b.max_z = std::max(b.max_z, p.z);
     };
 
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kTwoPi = 6.28318530717958647692;
     if (type == "Ray" || type == "XLine") {
 
         return Bounds{};
     } else if (type == "Line") {
         add(start);
         add(end);
-    } else if (type == "Circle" || type == "Arc") {
+    } else if (type == "Circle") {
 
         add(Point{center.x - radius, center.y - radius, center.z});
         add(Point{center.x + radius, center.y + radius, center.z});
+    } else if (type == "Arc") {
+
+        if (radius > 0.0 && std::isfinite(radius)) {
+            const auto at = [&](double ang) {
+                return Point{center.x + radius * std::cos(ang),
+                             center.y + radius * std::sin(ang), center.z};
+            };
+            add(at(start_angle));
+            add(at(end_angle));
+            double sweep = end_angle - start_angle;
+            if (!std::isfinite(sweep)) sweep = 0.0;
+            while (sweep < 0.0) sweep += kTwoPi;
+            while (sweep >= kTwoPi) sweep -= kTwoPi;
+            for (int q = 0; q < 4; ++q) {
+                const double ang = q * (kPi * 0.5);
+                double delta = ang - start_angle;
+                if (!std::isfinite(delta)) continue;
+                while (delta < 0.0) delta += kTwoPi;
+                if (delta <= sweep) add(at(ang));
+            }
+        } else {
+            add(center);
+        }
     } else if (type == "Ellipse") {
 
         const double ax = start.x;
         const double ay = start.y;
-        const double a = std::hypot(ax, ay);
-        if (a > 0.0 && std::isfinite(a)) {
-            const double ratio =
-                (axis_ratio > 0.0 && std::isfinite(axis_ratio)) ? axis_ratio : 1.0;
-            const double ct = ax / a;
-            const double st = ay / a;
-
-            const double hx = a * std::hypot(ct, st * ratio);
-            const double hy = a * std::hypot(st, ct * ratio);
-            add(Point{center.x - hx, center.y - hy, center.z});
-            add(Point{center.x + hx, center.y + hy, center.z});
+        const double ratio =
+            (axis_ratio > 0.0 && std::isfinite(axis_ratio)) ? axis_ratio : 1.0;
+        const double bx = -ay * ratio;
+        const double by = ax * ratio;
+        const double rx = std::hypot(ax, bx);
+        const double ry = std::hypot(ay, by);
+        if (rx > 0.0 && std::isfinite(rx) && std::isfinite(ry)) {
+            double t0 = start_angle;
+            double t1 = end_angle;
+            if (!std::isfinite(t0) || !std::isfinite(t1) || !(t1 > t0))
+                t1 = t0 + kTwoPi;
+            const double span = std::min(t1 - t0, kTwoPi * 2.0);
+            if (!std::isfinite(span) || span < 0.0) {
+                add(center);
+            } else if (span >= kTwoPi - 1e-6) {
+                add(Point{center.x - rx, center.y - ry, center.z});
+                add(Point{center.x + rx, center.y + ry, center.z});
+            } else {
+                const auto at = [&](double t) {
+                    const double ct = std::cos(t), st = std::sin(t);
+                    return Point{center.x + ax * ct + bx * st,
+                                 center.y + ay * ct + by * st, center.z};
+                };
+                add(at(t0));
+                add(at(t0 + span));
+                const auto add_extrema = [&](double alpha) {
+                    const double k0 = std::ceil((t0 - alpha) / kPi - 1e-12);
+                    const double k1 = std::floor((t0 + span - alpha) / kPi + 1e-12);
+                    for (double k = k0; k <= k1 && k - k0 < 4.0; k += 1.0)
+                        add(at(alpha + k * kPi));
+                };
+                add_extrema(std::atan2(bx, ax));
+                add_extrema(std::atan2(by, ay));
+            }
         } else {
             add(center);
         }
@@ -266,10 +619,11 @@ Bounds EntityInfo::Extents() const {
             ax = table_horiz_direction.x / dir_len;
             ay = table_horiz_direction.y / dir_len;
         }
+
         add(center);
         add(Point{center.x + w * ax, center.y + w * ay, center.z});
-        add(Point{center.x - h * ay, center.y + h * ax, center.z});
-        add(Point{center.x + w * ax - h * ay, center.y + w * ay + h * ax, center.z});
+        add(Point{center.x + h * ay, center.y - h * ax, center.z});
+        add(Point{center.x + w * ax + h * ay, center.y + w * ay - h * ax, center.z});
     } else if (type == "Tolerance") {
 
         add(center);
@@ -277,6 +631,74 @@ Bounds EntityInfo::Extents() const {
                type == "Vertex2D" || type == "Vertex3D") {
 
         add(center);
+    } else if (type == "LwPolyline" || type == "Polyline2D") {
+
+        const std::size_t n = vertices.size();
+        for (const auto& p : vertices) add(p);
+        const std::size_t segments = (closed && n > 1) ? n : (n > 1 ? n - 1 : 0);
+        for (std::size_t i = 0; i < segments; ++i) {
+            const double bulge = i < bulges.size() ? bulges[i] : 0.0;
+            if (!std::isfinite(bulge) || std::fabs(bulge) <= 1e-12) continue;
+            const double theta = 4.0 * std::atan(bulge);
+            if (!std::isfinite(theta) || std::fabs(theta) >= kTwoPi - 1e-12) continue;
+            const Point& a = vertices[i];
+            const Point& e = vertices[(i + 1) % n];
+            const double dx = e.x - a.x, dy = e.y - a.y;
+            const double d = std::hypot(dx, dy);
+            if (!(d > 1e-12) || !std::isfinite(d)) continue;
+            const double half = theta * 0.5;
+            const double sin_half = std::sin(half);
+            if (std::fabs(sin_half) <= 1e-15) continue;
+            const double rad = std::fabs(d / (2.0 * sin_half));
+            if (!(rad > 1e-12) || !std::isfinite(rad)) continue;
+            const double nx = -dy / d, ny = dx / d;
+            const double offset = d / (2.0 * std::tan(half));
+            const double cx = (a.x + e.x) * 0.5 + nx * offset;
+            const double cy = (a.y + e.y) * 0.5 + ny * offset;
+            if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
+            const double start_ang = std::atan2(a.y - cy, a.x - cx);
+            const double sweep = std::fabs(theta);
+            for (int q = 0; q < 4; ++q) {
+                const double ang = q * (kPi * 0.5);
+                double delta = (theta > 0.0) ? (ang - start_ang) : (start_ang - ang);
+                if (!std::isfinite(delta)) continue;
+                delta = std::fmod(delta, kTwoPi);
+                if (delta < 0.0) delta += kTwoPi;
+                if (delta > kTwoPi - 1e-12) delta = 0.0;
+                if (delta <= sweep + 1e-12) {
+                    add(Point{cx + rad * std::cos(ang),
+                              cy + rad * std::sin(ang), a.z});
+                }
+            }
+        }
+    } else if (type == "Spline") {
+
+        if (spline_nurbs) {
+            Bounds tight;
+            if (SplineTightBounds(*this, &tight)) {
+                const double pad_x = (tight.max_x - tight.min_x) * 0.01;
+                const double pad_y = (tight.max_y - tight.min_y) * 0.01;
+                const double pad_z = (tight.max_z - tight.min_z) * 0.01;
+                b = tight;
+                b.min_x -= pad_x;
+                b.max_x += pad_x;
+                b.min_y -= pad_y;
+                b.max_y += pad_y;
+                b.min_z -= pad_z;
+                b.max_z += pad_z;
+            } else if (!vertices.empty()) {
+                for (const auto& p : vertices) add(p);
+            }
+        } else {
+            Bounds fit_box;
+            if (SplineFitExtents(*this, &fit_box)) {
+                b = fit_box;
+            } else if (!vertices.empty()) {
+                for (const auto& p : vertices) add(p);
+            } else {
+                for (const auto& p : spline_fit_points) add(p);
+            }
+        }
     } else if (!vertices.empty()) {
 
         for (const auto& p : vertices) add(p);
@@ -414,9 +836,12 @@ Database::DiagnosticCounts Database::DiagnosticSummary() const {
 void AttachVertexFrames(std::vector<EntityInfo>& entities) {
     if (entities.empty()) return;
     std::unordered_map<std::uint64_t, std::vector<Point>> children;
+    std::unordered_map<std::uint64_t, std::vector<double>> vertex_bulges;
     for (const auto& e : entities) {
         if (e.type == "Vertex2D" || e.type == "Vertex3D")
             children[e.owner_handle].push_back(e.center);
+        if (e.type == "Vertex2D" && !e.bulges.empty())
+            vertex_bulges[e.owner_handle].push_back(e.bulges.front());
     }
     if (children.empty()) return;
     for (auto& e : entities) {
@@ -424,6 +849,11 @@ void AttachVertexFrames(std::vector<EntityInfo>& entities) {
         if (!e.vertices.empty()) continue;
         const auto it = children.find(e.handle);
         if (it != children.end()) e.vertices = it->second;
+        if (e.type == "Polyline2D" && e.bulges.empty()) {
+            const auto bit = vertex_bulges.find(e.handle);
+            if (bit != vertex_bulges.end() && bit->second.size() == e.vertices.size())
+                e.bulges = bit->second;
+        }
     }
 }
 
@@ -1989,6 +2419,303 @@ double Database::Celtscale() const {
 bool Database::PsltScale() const {
 
     return impl_->document.HeaderVars().psltscale;
+}
+
+std::vector<std::string> Database::HeaderVarNames() const {
+
+    const auto& bag = impl_->document.HeaderVarBag();
+    std::vector<std::string> names;
+    names.reserve(bag.size());
+    for (const auto& kv : bag) names.push_back(kv.first);
+    return names;
+}
+
+namespace {
+
+bool IsAcadNamedHandleVar(const std::string& field) {
+    static constexpr const char* kFields[] = {
+        "CLAYER", "TEXTSTYLE", "CELTYPE", "CMATERIAL", "DIMSTYLE", "CMLSTYLE",
+        "PUCSNAME", "PUCSORTHOREF", "PUCSBASE", "UCSNAME", "UCSORTHOREF",
+        "UCSBASE", "DIMTXSTY", "DIMLDRBLK", "DIMBLK", "DIMBLK1", "DIMBLK2",
+        "DIMLTYPE", "DIMLTEX1", "DIMLTEX2"};
+    for (const char* f : kFields) {
+        if (field == f) return true;
+    }
+    return false;
+}
+
+bool ResolveAcadHeaderHandleName(const dwg::core::Document& doc,
+                                 const std::string& field, std::uint64_t handle,
+                                 std::string* out) {
+    if (!IsAcadNamedHandleVar(field)) return false;
+    if (handle == 0) {
+        out->clear();
+        return true;
+    }
+    for (const auto& obj : doc.TableObjects()) {
+        if (!obj || obj->HandleId() != handle) continue;
+        if (field == "CLAYER") {
+            if (auto* r = dynamic_cast<const dwg::core::LayerRecordObject*>(obj.get())) {
+                *out = r->Name();
+                return true;
+            }
+        } else if (field == "CELTYPE" || field == "DIMLTYPE" || field == "DIMLTEX1" ||
+                   field == "DIMLTEX2") {
+            if (auto* r = dynamic_cast<const dwg::core::LtypeRecordObject*>(obj.get())) {
+                *out = r->Name();
+                return true;
+            }
+        } else if (field == "TEXTSTYLE" || field == "DIMTXSTY") {
+            if (auto* r = dynamic_cast<const dwg::core::StyleRecordObject*>(obj.get())) {
+                *out = r->Name();
+                return true;
+            }
+        } else if (field == "DIMSTYLE") {
+            if (auto* r = dynamic_cast<const dwg::core::DimStyleRecordObject*>(obj.get())) {
+                *out = r->Data().name;
+                return true;
+            }
+        } else if (field == "CMLSTYLE") {
+            if (auto* r = dynamic_cast<const dwg::core::MLineStyleRecordObject*>(obj.get())) {
+                *out = r->Name();
+                return true;
+            }
+        } else if (field == "DIMLDRBLK" || field == "DIMBLK" || field == "DIMBLK1" ||
+                   field == "DIMBLK2") {
+            if (auto* r = dynamic_cast<const dwg::core::BlockHeaderObject*>(obj.get())) {
+                *out = r->Name();
+                return true;
+            }
+        }
+    }
+    if (field == "CMATERIAL") {
+        for (const auto& obj : doc.CompanionObjects()) {
+            if (!obj || obj->HandleId() != handle) continue;
+            if (auto* m = dynamic_cast<const dwg::core::MaterialObject*>(obj.get())) {
+                *out = m->Name();
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+}
+
+std::string Database::HeaderVarText(const std::string& name) const {
+
+    const auto& doc = impl_->document;
+    const auto& bag = doc.HeaderVarBag();
+    auto it = bag.find(name);
+    if (it == bag.end()) return {};
+
+    const char* paper_name = nullptr;
+    if (name == "EXTMIN") {
+        paper_name = "PEXTMIN";
+    } else if (name == "EXTMAX") {
+        paper_name = "PEXTMAX";
+    } else if (name == "LIMMIN") {
+        paper_name = "PLIMMIN";
+    } else if (name == "LIMMAX") {
+        paper_name = "PLIMMAX";
+    }
+    if (paper_name != nullptr) {
+        const auto tile = bag.find("TILEMODE");
+        bool paper_space = false;
+        if (tile != bag.end()) {
+            if (const auto* b = std::get_if<bool>(&tile->second)) {
+                paper_space = !*b;
+            } else if (const auto* i = std::get_if<std::int64_t>(&tile->second)) {
+                paper_space = (*i == 0);
+            }
+        }
+        if (paper_space) {
+            const auto paper = bag.find(paper_name);
+            if (paper != bag.end()) it = paper;
+        }
+    }
+
+    if (name == "EXTMIN" || name == "EXTMAX") {
+        bool paper_space = false;
+        const auto tile = bag.find("TILEMODE");
+        if (tile != bag.end()) {
+            if (const auto* b = std::get_if<bool>(&tile->second)) {
+                paper_space = !*b;
+            } else if (const auto* i = std::get_if<std::int64_t>(&tile->second)) {
+                paper_space = (*i == 0);
+            }
+        }
+        if (!paper_space) {
+            const Bounds ext = Extents();
+
+            bool bag_y_matches = false;
+            const auto smin = bag.find("EXTMIN");
+            const auto smax = bag.find("EXTMAX");
+            if (ext.valid && smin != bag.end() && smax != bag.end()) {
+                if (const auto* pmin = std::get_if<dwg::core::format::Hv3Bd>(&smin->second)) {
+                    if (const auto* pmax = std::get_if<dwg::core::format::Hv3Bd>(&smax->second)) {
+                        const double eps = 1e-9;
+                        bag_y_matches = std::fabs(pmin->y - ext.min_y) <= eps &&
+                                        std::fabs(pmax->y - ext.max_y) <= eps;
+                    }
+                }
+            }
+            if (ext.valid && !bag_y_matches) {
+                const bool is_min = name == "EXTMIN";
+                double z = 0.0;
+                if (const auto* p = std::get_if<dwg::core::format::Hv3Bd>(&it->second)) {
+                    z = p->z;
+                }
+                std::ostringstream out;
+                out << std::setprecision(12) << (is_min ? ext.min_x : ext.max_x) << ','
+                    << (is_min ? ext.min_y : ext.max_y) << ',' << z;
+                return out.str();
+            }
+        }
+    }
+    std::ostringstream os;
+    std::visit(
+        [&os, this, &name, &bag](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, bool>) {
+                os << (v ? '1' : '0');
+            } else if constexpr (std::is_same_v<T, std::int64_t>) {
+                os << v;
+            } else if constexpr (std::is_same_v<T, double>) {
+                os << std::setprecision(12) << v;
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                os << v;
+            } else if constexpr (std::is_same_v<T, dwg::core::format::HvHandle>) {
+
+                const bool user_handle_field =
+                    name == "CELTYPE" || name == "CLAYER" || name == "CMATERIAL" ||
+                    name == "CMLSTYLE" || name == "DIMBLK" || name == "DIMBLK1" ||
+                    name == "DIMBLK2" || name == "DIMLDRBLK" || name == "DIMLTEX1" ||
+                    name == "DIMLTEX2" || name == "DIMLTYPE" || name == "DIMSTYLE" ||
+                    name == "DIMTXSTY" || name == "DRAGVS" || name == "INTERFEREOBJVS" ||
+                    name == "INTERFEREVPVS" || name == "PUCSBASE" || name == "TEXTSTYLE" ||
+                    name == "UCSBASE" || name == "UCSNAME";
+                auto emit_hex = [&os](std::uint64_t h) { os << "0x" << std::hex << h; };
+                if (!user_handle_field) {
+                    emit_hex(v.value);
+                } else if (v.value == 0) {
+
+                    if (name == "CMATERIAL") {
+                        os << "ByLayer";
+                    } else if (name == "INTERFEREOBJVS") {
+                        os << "Realistic";
+                    } else if (name == "INTERFEREVPVS") {
+                        os << "Wireframe";
+                    } else if (name == "UCSNAME") {
+
+                        const auto ortho = bag.find("UCSORTHOVIEW");
+                        bool top = false;
+                        if (ortho != bag.end()) {
+                            if (const auto* b = std::get_if<bool>(&ortho->second)) {
+                                top = *b;
+                            } else if (const auto* i =
+                                           std::get_if<std::int64_t>(&ortho->second)) {
+                                top = (*i == 1);
+                            }
+                        }
+                        if (top) os << "*俯视*";
+                    }
+                } else {
+                    std::string kind;
+                    if (name == "CLAYER") {
+                        kind = "Layer";
+                    } else if (name == "CELTYPE" || name == "DIMLTYPE" ||
+                               name == "DIMLTEX1" || name == "DIMLTEX2") {
+                        kind = "Ltype";
+                    } else if (name == "TEXTSTYLE" || name == "DIMTXSTY") {
+                        kind = "Style";
+                    } else if (name == "DIMSTYLE") {
+                        kind = "Dimstyle";
+                    } else if (name == "CMLSTYLE") {
+                        kind = "MlineStyle";
+                    } else if (name == "DIMBLK" || name == "DIMBLK1" || name == "DIMBLK2" ||
+                               name == "DIMLDRBLK") {
+                        kind = "BlockHeader";
+                    } else if (name == "CMATERIAL") {
+                        kind = "Material";
+                    } else if (name == "INTERFEREOBJVS" || name == "INTERFEREVPVS" ||
+                               name == "DRAGVS") {
+                        kind = "VisualStyle";
+                    } else if (name == "PUCSBASE" || name == "UCSBASE" ||
+                               name == "UCSNAME") {
+                        kind = "UCS";
+                    }
+                    std::string resolved;
+                    if (kind == "Material") {
+                        for (const auto& s : CompanionStyles()) {
+                            if (s.kind == "Material" && s.handle == v.value && !s.name.empty()) {
+                                resolved = s.name;
+                                break;
+                            }
+                        }
+                    } else if (kind == "VisualStyle") {
+                        for (const auto& obj : impl_->document.CompanionObjects()) {
+                            const auto* vs = dynamic_cast<const dwg::core::VisualStyleObject*>(
+                                obj.get());
+                            if (vs != nullptr && vs->HandleId() == v.value) {
+                                resolved = vs->Description();
+                                break;
+                            }
+                        }
+                    } else if (!kind.empty() && kind != "UCS") {
+                        for (const auto& t : TableObjects()) {
+                            if (t.handle == v.value && t.kind == kind && !t.name.empty()) {
+                                resolved = t.name;
+                                break;
+                            }
+                        }
+                    }
+                    if (kind == "Ltype" && !resolved.empty()) {
+
+                        std::string up = resolved;
+                        for (char& c : up) {
+                            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+                        }
+                        if (up == "BYLAYER") {
+                            resolved = "ByLayer";
+                        } else if (up == "BYBLOCK") {
+                            resolved = "ByBlock";
+                        } else if (up == "CONTINUOUS") {
+                            resolved = "Continuous";
+                        }
+                    }
+                    if (resolved.empty()) {
+                        emit_hex(v.value);
+                    } else {
+                        os << resolved;
+                    }
+                }
+            } else if constexpr (std::is_same_v<T, dwg::core::format::HvCmc>) {
+
+                const auto raw = static_cast<std::uint64_t>(v.rgb);
+                const auto method = static_cast<unsigned>((raw >> 24) & 0xFFu);
+                if (method == 0xC0u) {
+                    os << "BYLAYER";
+                } else if (method == 0xC1u) {
+                    os << "BYBLOCK";
+                } else if (method == 0xC2u) {
+                    os << "RGB:" << ((raw >> 16) & 0xFFu) << ',' << ((raw >> 8) & 0xFFu) << ','
+                       << (raw & 0xFFu);
+                } else if (method == 0xC3u) {
+                    os << (raw & 0xFFu);
+                } else {
+                    os << v.index;
+                }
+            } else if constexpr (std::is_same_v<T, dwg::core::format::HvTime>) {
+                os << v.a << ',' << v.b;
+            } else if constexpr (std::is_same_v<T, dwg::core::format::Hv3Bd>) {
+                os << std::setprecision(12) << v.x << ',' << v.y << ',' << v.z;
+            } else if constexpr (std::is_same_v<T, dwg::core::format::Hv2Rd>) {
+                os << std::setprecision(12) << v.x << ',' << v.y;
+            }
+        },
+        it->second);
+    return os.str();
 }
 
 std::string Database::ObjectTypeName(std::int16_t type_code) const {

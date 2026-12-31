@@ -72,6 +72,8 @@ enum class EditField {
     kPositionX, kPositionY, kPositionZ,
 kHeight, kRotation, kWidthFactor, kRectWidth,
     kAlignmentX, kAlignmentY,
+
+    kJustify, kAttachment,
     kScaleX, kScaleY, kScaleZ,
 
     kImageWidth, kImageHeight,
@@ -81,6 +83,9 @@ kHeight, kRotation, kWidthFactor, kRectWidth,
     kColumnWidth, kRowHeight,
     kHorzMargin, kVertMargin,
     kTitleHeight, kHeaderHeight, kDataHeight,
+
+    kCorner0X, kCorner0Y, kCorner1X, kCorner1Y,
+    kCorner2X, kCorner2Y, kCorner3X, kCorner3Y,
 
     kFieldLength, kFlags, kLockPosition, kLockedInBlock, kMtextType, kKeepDuplicate,
 };
@@ -110,6 +115,7 @@ inline constexpr FieldSpec kFieldTable[] = {
     {"height", EditField::kHeight},        {"rotation", EditField::kRotation},
     {"width_factor", EditField::kWidthFactor}, {"rect_width", EditField::kRectWidth},
     {"alignment.x", EditField::kAlignmentX}, {"alignment.y", EditField::kAlignmentY},
+    {"justify", EditField::kJustify}, {"attachment", EditField::kAttachment},
     {"scale.x", EditField::kScaleX},       {"scale.y", EditField::kScaleY},
     {"scale.z", EditField::kScaleZ},
 
@@ -123,6 +129,11 @@ inline constexpr FieldSpec kFieldTable[] = {
     {"title_height", EditField::kTitleHeight},
     {"header_height", EditField::kHeaderHeight},
     {"data_height", EditField::kDataHeight},
+
+    {"corner0.x", EditField::kCorner0X}, {"corner0.y", EditField::kCorner0Y},
+    {"corner1.x", EditField::kCorner1X}, {"corner1.y", EditField::kCorner1Y},
+    {"corner2.x", EditField::kCorner2X}, {"corner2.y", EditField::kCorner2Y},
+    {"corner3.x", EditField::kCorner3X}, {"corner3.y", EditField::kCorner3Y},
 
     {"field_length", EditField::kFieldLength}, {"flags", EditField::kFlags},
     {"lock_position", EditField::kLockPosition},

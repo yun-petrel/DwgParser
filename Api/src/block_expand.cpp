@@ -4,16 +4,17 @@
 #include <array>
 #include <cmath>
 #include <tuple>
-#include <cstdio>
-#include <cmath>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 #include "dwg/rendering/lineweight.hpp"
+#include "dwg/core/model/entities/spline.hpp"
 
 namespace dwg::api {
+
+void ApplyBlockTransformInPlace(EntityInfo& out, const EntityInfo& e, const BlockXform& xf);
 namespace {
 
 std::vector<double> ScaledCopy(const std::vector<double>& raw, double scale) {
@@ -102,7 +103,7 @@ struct ExpandContext {
 
     const std::vector<std::string>* hidden_layers = nullptr;
 
-    const std::vector<std::uint64_t>* hidden_handles = nullptr;
+    const std::unordered_set<std::uint64_t>* hidden_handle_set = nullptr;
 
     std::vector<EntityInfo>* insert_anchors = nullptr;
 
@@ -111,6 +112,9 @@ struct ExpandContext {
     WorldXformLedger* world_ledger = nullptr;
 
     std::unordered_map<std::uint64_t, std::vector<double>> poly2d_bulges;
+
+    std::unordered_map<std::uint64_t, std::vector<double>> poly2d_start_widths;
+    std::unordered_map<std::uint64_t, std::vector<double>> poly2d_end_widths;
 
     [[nodiscard]] bool LayerAllowed(const EntityInfo& e) const {
         return LayerNameAllowed(e.layer_name);
@@ -249,9 +253,8 @@ void ExpandEntity(const EntityInfo& e, const BlockXform& xf, int depth, ExpandCo
 
     if (e.is_erased || e.invisible) return;
 
-    if (ctx.hidden_handles != nullptr && !ctx.hidden_handles->empty() &&
-        std::find(ctx.hidden_handles->begin(), ctx.hidden_handles->end(), e.handle) !=
-            ctx.hidden_handles->end()) {
+    if (ctx.hidden_handle_set != nullptr && !ctx.hidden_handle_set->empty() &&
+        ctx.hidden_handle_set->find(e.handle) != ctx.hidden_handle_set->end()) {
         return;
     }
 
@@ -363,7 +366,10 @@ void ExpandEntity(const EntityInfo& e, const BlockXform& xf, int depth, ExpandCo
     if (!IsInsertType(e.type)) {
         const SvgShape shape = SvgShapeOf(e);
         if (shape == SvgShape::kSkip) return;
-        EntityInfo out = TransformInfo(e, xf);
+
+        ctx.out_entities->push_back(e);
+        EntityInfo& out = ctx.out_entities->back();
+        ApplyBlockTransformInPlace(out, e, xf);
 
         if (e.type == "Polyline2D" && out.bulges.empty()) {
             const auto bit = ctx.poly2d_bulges.find(e.handle);
@@ -374,11 +380,45 @@ void ExpandEntity(const EntityInfo& e, const BlockXform& xf, int depth, ExpandCo
 
         if (xf.Det() < 0.0 && !out.bulges.empty())
             for (double& b : out.bulges) b = -b;
+
+        if (e.type == "Polyline2D" && out.vertex_start_widths.empty() &&
+            out.vertex_end_widths.empty()) {
+            const auto sit = ctx.poly2d_start_widths.find(e.handle);
+            const auto eit = ctx.poly2d_end_widths.find(e.handle);
+            if (sit != ctx.poly2d_start_widths.end() &&
+                eit != ctx.poly2d_end_widths.end() && out.vertices.size() >= 2 &&
+                sit->second.size() == out.vertices.size() &&
+                eit->second.size() == out.vertices.size()) {
+                std::vector<double> sw(sit->second.size(), 0.0);
+                std::vector<double> ew(eit->second.size(), 0.0);
+                bool any_width = false;
+                for (std::size_t i = 0; i < sw.size(); ++i) {
+                    const double raw_s = sit->second[i];
+                    const double raw_e = eit->second[i];
+                    const double def_s = std::isfinite(out.pline_start_width) &&
+                                                 out.pline_start_width > 0.0
+                                             ? out.pline_start_width
+                                             : 0.0;
+                    const double def_e = std::isfinite(out.pline_end_width) &&
+                                                 out.pline_end_width > 0.0
+                                             ? out.pline_end_width
+                                             : 0.0;
+                    sw[i] = std::isfinite(raw_s) ? (raw_s >= 0.0 ? raw_s : def_s) : def_s;
+                    ew[i] = std::isfinite(raw_e) ? (raw_e >= 0.0 ? raw_e : def_e) : def_e;
+                    if (sw[i] > 0.0 || ew[i] > 0.0) any_width = true;
+                }
+                if (any_width) {
+                    out.vertex_start_widths = std::move(sw);
+                    out.vertex_end_widths = std::move(ew);
+                }
+            }
+        }
         if (!ctx.hosts.empty()) {
             out.block_host_handle = ctx.hosts.back()->handle;
 
-            if (dwg::rendering::Lineweight::HundredthsMm(out.line_weight_raw) ==
-                dwg::rendering::Lineweight::kByBlock) {
+            if (ctx.hosts.back()->type != "Table" &&
+                dwg::rendering::Lineweight::HundredthsMm(out.line_weight_raw) ==
+                    dwg::rendering::Lineweight::kByBlock) {
                 std::int16_t host_raw = -1;
                 if (ResolveInheritedLineWeight(ctx.hosts, host_raw))
                     out.inherited_line_weight_raw = host_raw;
@@ -396,7 +436,6 @@ void ExpandEntity(const EntityInfo& e, const BlockXform& xf, int depth, ExpandCo
                 out.inherited_color_index = inherited_ink.aci;
             }
         }
-        ctx.out_entities->push_back(std::move(out));
         ctx.out_shapes->push_back(shape);
         if (ctx.world_ledger != nullptr) ctx.world_ledger->entities.push_back(xf);
         return;
@@ -588,11 +627,134 @@ bool DecomposeShapeLinear(const EntityInfo& e, const BlockXform& xf,
     return std::isfinite(out->oblique);
 }
 
+bool IsSimilarityXform(const BlockXform& xf, double* scale_out) {
+    if (scale_out == nullptr) return false;
+    const double s = xf.AvgScale();
+    if (!(s > 1e-12) || !std::isfinite(s)) return false;
+    const double u2 = xf.a * xf.a + xf.b * xf.b;
+    const double v2 = xf.c * xf.c + xf.d * xf.d;
+    const double uv = xf.a * xf.c + xf.b * xf.d;
+    const double tol = 1e-8 * s * s;
+    if (std::abs(u2 - v2) > tol || std::abs(uv) > tol) return false;
+    *scale_out = s;
+    return true;
 }
 
-EntityInfo TransformInfo(const EntityInfo& e, const BlockXform& xf) {
-    if (xf.IsIdentity()) return e;
-    EntityInfo out = e;
+void TransformSplineGeometry(EntityInfo& out, const EntityInfo& e, const BlockXform& xf,
+                             double s) {
+    if (e.type != "Spline") return;
+    const auto dir = [&](const Point& v) { return xf.ApplyLinear(v); };
+    const double z = e.vertices.empty() ? 0.0 : e.vertices.front().z;
+    if (e.spline_nurbs) {
+        if (!out.spline_ctrl_x.empty() &&
+            out.spline_ctrl_x.size() == out.spline_ctrl_y.size()) {
+            for (std::size_t i = 0; i < out.spline_ctrl_x.size(); ++i) {
+                const Point q = xf.Apply(
+                    Point{out.spline_ctrl_x[i], out.spline_ctrl_y[i], z});
+                out.spline_ctrl_x[i] = q.x;
+                out.spline_ctrl_y[i] = q.y;
+            }
+        } else if (!out.vertices.empty()) {
+            out.spline_ctrl_x.clear();
+            out.spline_ctrl_y.clear();
+            out.spline_ctrl_x.reserve(out.vertices.size());
+            out.spline_ctrl_y.reserve(out.vertices.size());
+            for (const auto& p : out.vertices) {
+                out.spline_ctrl_x.push_back(p.x);
+                out.spline_ctrl_y.push_back(p.y);
+            }
+        }
+        for (auto& p : out.spline_fit_points) p = xf.Apply(p);
+        out.spline_begin_tangent = dir(e.spline_begin_tangent);
+        out.spline_end_tangent = dir(e.spline_end_tangent);
+        return;
+    }
+    for (auto& p : out.spline_fit_points) p = xf.Apply(p);
+    double fit_scale = 0.0;
+    if (IsSimilarityXform(xf, &fit_scale)) {
+        const auto fit_dir = [&](const Point& v) {
+            Point t = dir(v);
+            t.x /= fit_scale;
+            t.y /= fit_scale;
+            return t;
+        };
+        out.spline_begin_tangent = fit_dir(e.spline_begin_tangent);
+        out.spline_end_tangent = fit_dir(e.spline_end_tangent);
+        if (!out.spline_ctrl_x.empty() &&
+            out.spline_ctrl_x.size() == out.spline_ctrl_y.size()) {
+            for (std::size_t i = 0; i < out.spline_ctrl_x.size(); ++i) {
+                const Point q = xf.Apply(
+                    Point{out.spline_ctrl_x[i], out.spline_ctrl_y[i], z});
+                out.spline_ctrl_x[i] = q.x;
+                out.spline_ctrl_y[i] = q.y;
+            }
+        }
+        if (std::abs(fit_scale - 1.0) > 1e-12)
+            for (auto& k : out.spline_knots) k *= fit_scale;
+        return;
+    }
+
+    std::vector<double> cx = e.spline_ctrl_x;
+    std::vector<double> cy = e.spline_ctrl_y;
+    std::vector<double> knots = e.spline_knots;
+    if (cx.empty() || cx.size() != cy.size() || cx.size() <= 3 ||
+        knots.size() != cx.size() + 4) {
+        std::vector<dwg::core::Vec3> fit;
+        fit.reserve(e.spline_fit_points.size());
+        for (const auto& p : e.spline_fit_points) fit.push_back({p.x, p.y, p.z});
+        std::vector<dwg::core::Vec3> ctrl;
+        if (dwg::core::FitSplineCubicCurve(
+                fit, {e.spline_begin_tangent.x, e.spline_begin_tangent.y,
+                      e.spline_begin_tangent.z},
+                {e.spline_end_tangent.x, e.spline_end_tangent.y,
+                 e.spline_end_tangent.z},
+                &ctrl, &knots) &&
+            ctrl.size() > 3 && knots.size() == ctrl.size() + 4) {
+            cx.clear();
+            cy.clear();
+            cx.reserve(ctrl.size());
+            cy.reserve(ctrl.size());
+            for (const auto& p : ctrl) {
+                cx.push_back(p.x);
+                cy.push_back(p.y);
+            }
+        } else {
+            cx.clear();
+            cy.clear();
+        }
+    }
+    if (!cx.empty() && cx.size() == cy.size() && knots.size() == cx.size() + 4) {
+        out.spline_nurbs = true;
+        out.spline_degree = 3;
+        out.spline_rational = false;
+        out.spline_weights.clear();
+        out.spline_ctrl_x.clear();
+        out.spline_ctrl_y.clear();
+        out.vertices.clear();
+        out.spline_ctrl_x.reserve(cx.size());
+        out.spline_ctrl_y.reserve(cx.size());
+        out.vertices.reserve(cx.size());
+        for (std::size_t i = 0; i < cx.size(); ++i) {
+            const Point q = xf.Apply(Point{cx[i], cy[i], z});
+            out.spline_ctrl_x.push_back(q.x);
+            out.spline_ctrl_y.push_back(q.y);
+            out.vertices.push_back(q);
+        }
+        out.spline_knots = std::move(knots);
+        out.spline_begin_tangent = dir(e.spline_begin_tangent);
+        out.spline_end_tangent = dir(e.spline_end_tangent);
+    } else {
+        out.spline_begin_tangent = dir(e.spline_begin_tangent);
+        out.spline_end_tangent = dir(e.spline_end_tangent);
+    }
+    (void)s;
+}
+
+}
+
+void ApplyBlockTransformInPlace(EntityInfo& out, const EntityInfo& e, const BlockXform& xf) {
+
+    if (xf.IsIdentity()) return;
     const double s = xf.AvgScale();
     switch (SvgShapeOf(e)) {
         case SvgShape::kLine:
@@ -625,6 +787,11 @@ EntityInfo TransformInfo(const EntityInfo& e, const BlockXform& xf) {
         case SvgShape::kPolyline:
         case SvgShape::kPolygon:
             for (auto& p : out.vertices) p = xf.Apply(p);
+
+            if (e.type == "Spline") {
+                out.spline_begin_tangent = xf.ApplyLinear(e.spline_begin_tangent);
+                out.spline_end_tangent = xf.ApplyLinear(e.spline_end_tangent);
+            }
             break;
         case SvgShape::kHatch:
 
@@ -703,7 +870,15 @@ EntityInfo TransformInfo(const EntityInfo& e, const BlockXform& xf) {
             break;
     }
 
+    if (e.type == "Spline") TransformSplineGeometry(out, e, xf, s);
+
     for (auto& d : out.dash_pattern) d *= s;
+}
+
+EntityInfo TransformInfo(const EntityInfo& e, const BlockXform& xf) {
+    if (xf.IsIdentity()) return e;
+    EntityInfo out = e;
+    ApplyBlockTransformInPlace(out, e, xf);
     return out;
 }
 
@@ -733,8 +908,12 @@ void ExpandForRender(std::span<const EntityInfo> entities,
     for (const auto& e : entities) ctx.entities.emplace(e.handle, &e);
 
     for (const auto& e : entities) {
-        if (e.type != "Vertex2D" || e.bulges.empty()) continue;
-        ctx.poly2d_bulges[e.owner_handle].push_back(e.bulges.front());
+        if (e.type != "Vertex2D") continue;
+        if (!e.bulges.empty()) ctx.poly2d_bulges[e.owner_handle].push_back(e.bulges.front());
+        if (!e.vertex_start_widths.empty())
+            ctx.poly2d_start_widths[e.owner_handle].push_back(e.vertex_start_widths.front());
+        if (!e.vertex_end_widths.empty())
+            ctx.poly2d_end_widths[e.owner_handle].push_back(e.vertex_end_widths.front());
     }
 
     if (!entities.empty()) {
@@ -761,7 +940,13 @@ void ExpandForRender(std::span<const EntityInfo> entities,
     ctx.only_layers = only_layers;
     ctx.only_colors = only_colors;
     ctx.hidden_layers = hidden_layers;
-    ctx.hidden_handles = hidden_handles;
+
+    std::unordered_set<std::uint64_t> hidden_handle_set_storage;
+    if (hidden_handles != nullptr && !hidden_handles->empty()) {
+        hidden_handle_set_storage.reserve(hidden_handles->size() * 2 + 1);
+        hidden_handle_set_storage.insert(hidden_handles->begin(), hidden_handles->end());
+        ctx.hidden_handle_set = &hidden_handle_set_storage;
+    }
     ctx.layer_plan = layer_plan;
     ctx.world_ledger = world_ledger;
     if (ctx.world_ledger != nullptr) {
@@ -771,6 +956,9 @@ void ExpandForRender(std::span<const EntityInfo> entities,
 
     out_entities.clear();
     out_shapes.clear();
+
+    if (out_entities.capacity() < entities.size()) out_entities.reserve(entities.size());
+    if (out_shapes.capacity() < entities.size()) out_shapes.reserve(entities.size());
 
     const auto owner_skipped = [&](const EntityInfo& e) {
         if (owner_roots == nullptr || owner_roots->empty()) return false;

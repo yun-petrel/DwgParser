@@ -84,6 +84,7 @@ target_sources(dwg_core PRIVATE
     src/format/r2004_writer.cpp
     src/format/cross_version_convert.cpp  # 跨档整文件转换（t0402 · M3c）
     src/format/r2004_writer_build.cpp
+    src/format/r2010plus_writer_base.cpp   # R2010+ 写侧基类：公共三方法 + 版本钉（L1356）
     src/format/r2004_target_header.cpp   # R2004 目标补件：合成头/信息节/NOD 句柄（T0811）
     src/compression/rs_interleave.cpp
     src/compression/lz77_ac21.cpp
@@ -229,7 +230,9 @@ src/objects/named_object_reencoder.cpp      # 非实体对象帧跨档转码器�
     src/objects/table_row_grow.cpp         # TABLE 加空行位刀（t0360：任意行号插入，规范空格位串）
     src/objects/table_column_grow.cpp      # TABLE 加空列位刀（t0375：逐行按位插入 + 水平锚格扩跨度）
     src/objects/layout_ops.cpp            # 布局族帧级刀（t0327：fitView/renameLayout）
+    src/objects/symbol_record_rename.cpp   # Wave E4 L1302：符号表记录改名的 TV/TU 帧刀
     src/objects/layout_frame_codec.cpp     # 布局族增删帧装配 + 块控条目向量刀（t0341）
+    src/objects/layer_add_frame.cpp        # Wave E5 L1310：LAYER 合成帧 + LAYER_CONTROL 条目刀
     src/objects/entity_frame_reencoder_companion.cpp
     src/objects/xrecord_frame_codec.cpp    # XRECORD 帧级读改写（t0627：§2565 出处标记承载件）
     src/objects/xdic_slot_inject.cpp       # 帧面 xdic 槽注入（t0689：C# AddXdicSlot 同构；拆除闭包红证前置）

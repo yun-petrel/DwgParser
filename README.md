@@ -30,8 +30,8 @@ DwgParser 是一套基于 C++20 的 DWG/DXF 底层格式引擎，覆盖**读取 
 
 ——这正是 AutoCAD 夹点交互的开源等价物。
 
-#### 3. 跨版本容器转换
-内置 R2000 (Ac1015) / R2004 (Ac1018) / R2007 (Ac1021) 三族容器间的对象帧与命名字典迁移器（11 个版本转换文件）。可以读取旧版本文件并写回任意支持版本，也支持 R2010/R2013/R2018 的读写。
+#### 3. 跨版本容器转换 + R2010+ 原生 writer
+内置 R2000 (Ac1015) / R2004 (Ac1018) / R2007 (Ac1021) 三族容器间的对象帧与命名字典迁移器（11 个版本转换文件）。R2010 (Ac1024) / R2013 (Ac1027) / R2018 (Ac1032) 拥有独立的原生 writer（`r2010plus_writer_base` + `r2010/2013/2018_writer`），可读取旧版本文件并写回任意支持版本，也支持任意版本之间的跨版本转换。
 
 #### 4. 中文工程图渲染能力
 - 内嵌 100+ 个 SHX 字形文件，包括中文 `HZTXT` / `GBEITC` 与工程符号 `gdt` / `tssd`
@@ -142,8 +142,8 @@ Every entity family (Line / Arc / Circle / Ellipse / Spline / LWPolyline / MLine
 
 — this is the open-source equivalent of AutoCAD grip interaction.
 
-#### 3. Cross-version container conversion
-Built-in migrators between the R2000 (Ac1015) / R2004 (Ac1018) / R2007 (Ac1021) container families (11 version-conversion files). Reads older files and writes back to any supported target version, including R2010 / R2013 / R2018.
+#### 3. Cross-version container conversion + native R2010+ writers
+Built-in migrators between the R2000 (Ac1015) / R2004 (Ac1018) / R2007 (Ac1021) container families (11 version-conversion files). R2010 (Ac1024) / R2013 (Ac1027) / R2018 (Ac1032) have dedicated native writers (`r2010plus_writer_base` + `r2010/2013/2018_writer`). Reads older files and writes back to any supported target version, with cross-version conversion in both directions.
 
 #### 4. Chinese engineering drawing rendering
 - 100+ embedded SHX fonts, including Chinese `HZTXT` / `GBEITC` and engineering symbols `gdt` / `tssd`

@@ -787,22 +787,7 @@ DecodeOutcome EntityReader::Decode(std::span<const std::uint8_t> data,
                         mleader.HasBlockContent(), !IsR2010Plus(version_),
                         mleader.ArrowheadDefaults().size(), mleader.BlockLabels().size());
                     auto& ml = static_cast<MLeader&>(*decoded.entity);
-                    if (handles.mleader_style != 0)
-                        ml.SetMLeaderStyleHandle(handles.mleader_style);
-                    if (handles.content_style != 0)
-                        ml.SetContentStyleHandle(handles.content_style);
-                    if (handles.text_style != 0) ml.SetStyleHandle(handles.text_style);
-                    if (handles.line_ltype != 0) ml.SetLineLtypeHandle(handles.line_ltype);
-                    if (handles.arrow_handle != 0) ml.SetArrowHandle(handles.arrow_handle);
-
-                    std::size_t line_idx = 0;
-                    for (auto& node : ml.MutableLeaders()) {
-                        for (auto& line : node.lines) {
-                            if (line_idx < handles.node_line_ltypes.size())
-                                line.ltype_handle = handles.node_line_ltypes[line_idx];
-                            ++line_idx;
-                        }
-                    }
+                    families::ApplyMLeaderStyleHandles(ml, handles);
                 } catch (const io::BitStreamError&) {
 
                 }

@@ -20,6 +20,9 @@
 #include "dwg/core/format/r2000_writer.hpp"
 #include "dwg/core/format/r2004_writer.hpp"
 #include "dwg/core/format/r2007_writer.hpp"
+#include "dwg/core/format/r2010_writer.hpp"
+#include "dwg/core/format/r2013_writer.hpp"
+#include "dwg/core/format/r2018_writer.hpp"
 #include "dwg/core/format/section_transform.hpp"
 #include "dwg/core/format/summary_info.hpp"
 #include "dwg/core/objects/polyline2d_frame_ops.hpp"
@@ -183,8 +186,19 @@ WriteResult RebuildSameContent(const std::vector<std::uint8_t>& source,
         built = dwg::core::format::R2007Writer::TryBuild(source, diags);
     } else if (dwg::core::IsR2004Plus(version)) {
 
-        built = dwg::core::format::R2004Writer::TryRecopy(source, diags);
-        if (!built) built = dwg::core::format::R2004Writer::TryBuild(source, diags);
+        if (version == dwg::core::DwgVersion::kAc1024) {
+            built = dwg::core::format::R2010Writer::TryRecopy(source, diags);
+            if (!built) built = dwg::core::format::R2010Writer::TryBuild(source, diags);
+        } else if (version == dwg::core::DwgVersion::kAc1027) {
+            built = dwg::core::format::R2013Writer::TryRecopy(source, diags);
+            if (!built) built = dwg::core::format::R2013Writer::TryBuild(source, diags);
+        } else if (version == dwg::core::DwgVersion::kAc1032) {
+            built = dwg::core::format::R2018Writer::TryRecopy(source, diags);
+            if (!built) built = dwg::core::format::R2018Writer::TryBuild(source, diags);
+        } else {
+            built = dwg::core::format::R2004Writer::TryRecopy(source, diags);
+            if (!built) built = dwg::core::format::R2004Writer::TryBuild(source, diags);
+        }
     } else {
         return fail(WriteResult::kVersionUnsupported,
                     std::string("写侧目前支持 AC1015（R2000）、AC1021（R2007）与 R2004 家族"
@@ -405,6 +419,12 @@ WriteResult WriteEditedFile(const std::string& source_path, const std::string& o
         };
         if (version == dwg::core::DwgVersion::kAc1021) {
             built = dwg::core::format::R2007Writer::TryBuild(source, diags, transform);
+        } else if (version == dwg::core::DwgVersion::kAc1024) {
+            built = dwg::core::format::R2010Writer::TryBuild(source, diags, transform);
+        } else if (version == dwg::core::DwgVersion::kAc1027) {
+            built = dwg::core::format::R2013Writer::TryBuild(source, diags, transform);
+        } else if (version == dwg::core::DwgVersion::kAc1032) {
+            built = dwg::core::format::R2018Writer::TryBuild(source, diags, transform);
         } else {
             built = dwg::core::format::R2004Writer::TryBuild(source, diags, transform);
         }

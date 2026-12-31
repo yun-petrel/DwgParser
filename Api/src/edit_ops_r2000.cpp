@@ -560,6 +560,18 @@ EditOpsResult ApplyEditOpsR2000(const std::string& source_path, const std::strin
         }
         if (core_op.color != 0) frame_ctx.color = static_cast<std::uint16_t>(core_op.color);
 
+        {
+            const std::string attr_why =
+                ResolveAddEntityAttrs(core_op, ltype_by_name, &frame_ctx);
+            if (!attr_why.empty()) {
+                o.status = OpOutcome::Status::kRejected;
+                o.applied = false;
+                o.reason = attr_why;
+                result.outcomes.push_back(std::move(o));
+                continue;
+            }
+        }
+
         std::int16_t type_code = TypeCodeOf(op.kind);
         if (core_op.kind == core::objects::EditOp::Kind::kAddDimension) {
             type_code = core::objects::DimensionTypeCode(core_op.dim_kind);

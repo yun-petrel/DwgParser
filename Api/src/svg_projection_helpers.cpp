@@ -71,6 +71,8 @@ dwg::rendering::TextRequest MakeTextRequest(const EntityInfo& e) {
     req.mirrored_y = !is_mtext && (e.text_generation_flags & 4) != 0;
     req.horizontal_align = e.text_h_align;
     req.vertical_align = e.text_v_align;
+
+    req.generation_flags = is_mtext ? 0 : e.text_generation_flags;
     req.line_gap = e.text_line_gap > 0 ? e.text_line_gap : 1.0;
     req.rect_width = e.width;
 

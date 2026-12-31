@@ -129,6 +129,20 @@ bool Hatch::HitTest(const Vec3& point, double tolerance) const {
 
 std::vector<Grip> Hatch::Grips() const {
 
+    if (solid_fill_) {
+        if (!seed_points_.empty()) {
+            return {Grip{0, Vec3{seed_points_.front().x, seed_points_.front().y, elevation_},
+                         "origin"}};
+        }
+        const Box3 box = Bounds();
+        if (box.IsValid()) {
+            return {Grip{0,
+                         Vec3{0.5 * (box.MinX() + box.MaxX()), 0.5 * (box.MinY() + box.MaxY()),
+                              elevation_},
+                         "origin"}};
+        }
+    }
+
     const auto pts = BoundaryPoints();
     if (pts.empty()) return {};
     return {Grip{0, Vec3{pts.front().x, pts.front().y, elevation_}, "origin"}};

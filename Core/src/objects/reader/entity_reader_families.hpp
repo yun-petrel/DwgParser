@@ -24,6 +24,7 @@
 
 #include "dwg/core/io/bit_reader.hpp"
 #include "dwg/core/model/entities/table.hpp"
+#include "dwg/core/model/entities/mleader.hpp"
 #include "dwg/core/model/entity.hpp"
 #include "dwg/core/model/entities/table_content.hpp"
 #include "dwg/core/objects/reader/entity_reader.hpp"
@@ -256,6 +257,8 @@ struct MLeaderStyleHandles {
     EntityHandle arrow_handle = 0;
 
     std::vector<EntityHandle> node_line_ltypes;
+
+    std::vector<EntityHandle> node_line_arrows;
 };
 
 inline MLeaderStyleHandles ReadMLeaderStyleHandles(std::span<const std::uint8_t> data,
@@ -281,9 +284,11 @@ inline MLeaderStyleHandles ReadMLeaderStyleHandles(std::span<const std::uint8_t>
     if (r2010_plus) {
         out.node_line_ltypes.reserve(
             static_cast<std::size_t>(node_line_count < 0xF000 ? node_line_count : 0xF000));
+        out.node_line_arrows.reserve(
+            static_cast<std::size_t>(node_line_count < 0xF000 ? node_line_count : 0xF000));
         for (std::uint64_t i = 0; i < node_line_count && i < 0xF000; ++i) {
             out.node_line_ltypes.push_back(hb.ReadHandle().Resolve(own));
-            (void)hb.ReadHandle();
+            out.node_line_arrows.push_back(hb.ReadHandle().Resolve(own));
         }
     }
     if (has_text_content || has_block_content) out.content_style = hb.ReadHandle().Resolve(own);
@@ -297,6 +302,24 @@ inline MLeaderStyleHandles ReadMLeaderStyleHandles(std::span<const std::uint8_t>
         for (std::uint64_t i = 0; i < block_label_count && i < 0xF000; ++i) (void)hb.ReadHandle();
     }
     return out;
+}
+
+inline void ApplyMLeaderStyleHandles(MLeader& ml, const MLeaderStyleHandles& handles) {
+    if (handles.mleader_style != 0) ml.SetMLeaderStyleHandle(handles.mleader_style);
+    if (handles.content_style != 0) ml.SetContentStyleHandle(handles.content_style);
+    if (handles.text_style != 0) ml.SetStyleHandle(handles.text_style);
+    if (handles.line_ltype != 0) ml.SetLineLtypeHandle(handles.line_ltype);
+    if (handles.arrow_handle != 0) ml.SetArrowHandle(handles.arrow_handle);
+    std::size_t line_idx = 0;
+    for (auto& node : ml.MutableLeaders()) {
+        for (auto& line : node.lines) {
+            if (line_idx < handles.node_line_ltypes.size())
+                line.ltype_handle = handles.node_line_ltypes[line_idx];
+            if (line_idx < handles.node_line_arrows.size())
+                line.arrow_handle = handles.node_line_arrows[line_idx];
+            ++line_idx;
+        }
+    }
 }
 
 inline EntityHandle ReadMLineStyleHandle(std::span<const std::uint8_t> data,

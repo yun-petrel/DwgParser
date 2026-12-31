@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -136,6 +137,16 @@ struct EditOp {
         kSetLayerColor,
         kSetLayerLinetype,
         kAddLayer,
+
+        kRenameLayer,
+        kRenameTextStyle,
+        kRenameDimStyle,
+        kRenameTableStyle,
+        kRenameBlock,
+        kRenameLinetype,
+
+        kDeleteLayer,
+        kDeleteBlock,
     };
 
     Kind kind = Kind::kDelete;
@@ -237,6 +248,10 @@ struct EditOp {
 
     double measurement = 0.0;
 
+    double dim_rotation = std::numeric_limits<double>::quiet_NaN();
+
+    double dim_text_rotation = std::numeric_limits<double>::quiet_NaN();
+
     std::vector<std::pair<std::int16_t, double>> style_overrides;
 
     std::vector<DimBlockItem> dim_block_items;
@@ -272,6 +287,10 @@ struct EditOp {
 
     std::string new_layout_name;
 
+    std::string rename_old_name;
+
+    std::string rename_new_name;
+
     std::uint64_t block_header_handle = 0;
 
     double scale = 1.0;
@@ -287,6 +306,8 @@ struct EditOp {
     std::vector<BlockAttribItem> attribs;
 };
 
+inline constexpr std::int16_t kAddEntityDefaultLineWeight = 29;
+
 struct FrameContext {
     std::uint64_t layer_handle = 0;
     std::uint64_t style_handle = 0;
@@ -301,6 +322,12 @@ struct FrameContext {
 
     std::vector<std::uint64_t> insert_attrib_handles;
     std::uint64_t insert_seqend_handle = 0;
+
+    std::uint8_t ltype_flags = 0;
+
+    std::uint64_t ltype_handle = 0;
+
+    std::int16_t line_weight_raw = kAddEntityDefaultLineWeight;
 };
 
 struct OpOutcome {

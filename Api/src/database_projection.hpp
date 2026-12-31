@@ -126,6 +126,7 @@ public:
     void Visit(const dwg::core::Face3d& v) override;
     void Visit(const dwg::core::InfiniteLineBase& v) override;
     void Visit(const dwg::core::ModelerGeometryEntity& v) override;
+    void Visit(const dwg::core::Mesh& v) override;
 
     void Visit(const dwg::core::Shape& v) override;
     void Visit(const dwg::core::TextBase& v) override;

@@ -68,6 +68,15 @@ inline constexpr const char* kSetTableStyle = "setTableStyle";
 inline constexpr const char* kSetLayerColor = "setLayerColor";
 inline constexpr const char* kSetLayerLinetype = "setLayerLinetype";
 inline constexpr const char* kAddLayer = "addLayer";
+inline constexpr const char* kDeleteLayer = "deleteLayer";
+inline constexpr const char* kDeleteBlock = "deleteBlock";
+
+inline constexpr const char* kRenameLayer = "renameLayer";
+inline constexpr const char* kRenameTextStyle = "renameTextStyle";
+inline constexpr const char* kRenameDimStyle = "renameDimStyle";
+inline constexpr const char* kRenameTableStyle = "renameTableStyle";
+inline constexpr const char* kRenameBlock = "renameBlock";
+inline constexpr const char* kRenameLinetype = "renameLinetype";
 }
 
 }

@@ -65,6 +65,34 @@ void AddStrokePoint(Box3& box, const double cs, const double sn, const double ax
     box.Add(Vec3{ax + lx * cs - ly * sn, ay + lx * sn + ly * cs, 0.0});
 }
 
+void AddLocalBoxM(Box3& box, const double cs, const double sn, const double ax, const double ay,
+                  double x0, double x1, double baseline, double y0, double y1,
+                  const bool back, const bool flip) {
+    if (back) {
+        const double t = x0;
+        x0 = -x1;
+        x1 = -t;
+    }
+    if (flip) {
+        const double t = y0;
+        y0 = -y1;
+        y1 = -t;
+        baseline = -baseline;
+    }
+    AddLocalBox(box, cs, sn, ax, ay, x0, x1, baseline + y0, baseline + y1);
+}
+
+void AddStrokePointM(Box3& box, const double cs, const double sn, const double ax,
+                     const double ay, double lx, double baseline, double gy,
+                     const bool back, const bool flip) {
+    if (back) lx = -lx;
+    if (flip) {
+        gy = -gy;
+        baseline = -baseline;
+    }
+    AddStrokePoint(box, cs, sn, ax, ay, lx, baseline + gy);
+}
+
 }
 
 Box3 TextInkBoxWorld(const TextRequest& req) {
@@ -83,6 +111,9 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
     const double cs = std::cos(rot);
     const double sn = std::sin(rot);
     const double shear = std::isfinite(text.oblique_angle) ? std::tan(text.oblique_angle) : 0.0;
+
+    const bool back = (text.generation_flags & 2) != 0 || text.mirrored_x;
+    const bool flip = (text.generation_flags & 4) != 0 || text.mirrored_y;
     const bool has_codes = text.text.find('\\') != std::string::npos ||
                            text.text.find("%%") != std::string::npos;
     const bool has_fonts = text.main_font != nullptr || text.big_font != nullptr;
@@ -132,9 +163,8 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
                 const double baseline = block.LineBaseline(static_cast<int>(li));
                 for (const auto& pts : ShxTextShapes::Strokes(seg)) {
                     for (std::size_t k = 0; k + 1 < pts.size(); k += 2)
-                        AddStrokePoint(box, cs, sn, ax, ay, cursor + pts[k],
-                                       baseline + pts[k + 1], text.mirrored_x,
-                                       text.mirrored_y);
+                        AddStrokePointM(box, cs, sn, ax, ay, cursor + pts[k], baseline,
+                                        pts[k + 1], back, flip);
                 }
             }
             return box;
@@ -175,10 +205,8 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
                         if (text.strike_through) y0 = std::min(y0, -0.5 * h);
                         const double sx0 = std::min(shear * y0, shear * y1);
                         const double sx1 = std::max(shear * y0, shear * y1);
-                        AddLocalBox(box, cs, sn, ax, ay, cursor + sx0,
-                                    cursor + line_width + sx1,
-                                    baseline + y0, baseline + y1, text.mirrored_x,
-                                    text.mirrored_y);
+                        AddLocalBoxM(box, cs, sn, ax, ay, cursor + sx0,
+                                     cursor + line_width + sx1, baseline, y0, y1, back, flip);
                         continue;
                     }
 
@@ -186,17 +214,16 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
                         const GlyphOutline glyph = backend->GetGlyph(cp, h);
                         for (const auto& pl : glyph.polylines)
                             for (const auto& p : pl)
-                                AddStrokePoint(box, cs, sn, ax, ay, cursor + p.x,
-                                               baseline + p.y, text.mirrored_x,
-                                               text.mirrored_y);
+                                AddStrokePointM(box, cs, sn, ax, ay, cursor + p.x, baseline,
+                                                p.y, back, flip);
                         cursor += glyph.advance;
                     }
                     if (text.underline || text.strike_through) {
                         const double y = text.underline ? -0.15 * h : -0.5 * h;
-                        AddStrokePoint(box, cs, sn, ax, ay, start_cursor, baseline + y,
-                                       text.mirrored_x, text.mirrored_y);
-                        AddStrokePoint(box, cs, sn, ax, ay, start_cursor + line_width,
-                                       baseline + y, text.mirrored_x, text.mirrored_y);
+                        const double l0 = back ? -start_cursor : start_cursor;
+                        const double l1 = back ? -(start_cursor + line_width)
+                                               : start_cursor + line_width;
+                        AddLocalBoxM(box, cs, sn, ax, ay, l0, l1, baseline, y, y, false, flip);
                     }
                 }
                 return box;
@@ -212,8 +239,7 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
         const double y0 = -0.3 * h, y1 = h;
         const double sx0 = std::min(y0 * shear, y1 * shear);
         const double sx1 = std::max(y0 * shear, y1 * shear);
-        AddLocalBox(box, cs, sn, ax, ay, u0 + sx0, u0 + w + sx1, y0, y1, text.mirrored_x,
-                    text.mirrored_y);
+        AddLocalBoxM(box, cs, sn, ax, ay, u0 + sx0, u0 + w + sx1, 0.0, y0, y1, back, flip);
         return box;
     }
 
@@ -231,16 +257,14 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
             for (const auto& entry : plans[li].entries) {
                 for (const auto& pts : ShxTextShapes::Strokes(entry.seg)) {
                     for (std::size_t k = 0; k + 1 < pts.size(); k += 2)
-                        AddStrokePoint(box, cs, sn, ax, ay, cursor + pts[k],
-                                       baseline + entry.raise + pts[k + 1], text.mirrored_x,
-                                       text.mirrored_y);
+                        AddStrokePointM(box, cs, sn, ax, ay, cursor + pts[k], baseline,
+                                        entry.raise + pts[k + 1], back, flip);
                 }
                 if (entry.underline || entry.strike_through) skirt = true;
                 cursor += entry.advance;
             }
-            if (skirt) AddLocalBox(box, cs, sn, ax, ay, x0, x0 + plans[li].width,
-                                   baseline - 0.3 * h, baseline - 0.3 * h, text.mirrored_x,
-                                   text.mirrored_y);
+            if (skirt) AddLocalBoxM(box, cs, sn, ax, ay, x0, x0 + plans[li].width, baseline,
+                                    -0.3 * h, -0.3 * h, back, flip);
         }
         return box;
     }
@@ -261,8 +285,8 @@ Box3 TextInkBoxWorld(const TextRequest& req) {
         const double y1 = baseline + (stack ? 2.0 * h : h);
         const double sx0 = std::min(y0 * shear, y1 * shear);
         const double sx1 = std::max(y0 * shear, y1 * shear);
-        AddLocalBox(box, cs, sn, ax, ay, cursor + sx0, cursor + w + sx1, y0, y1,
-                    text.mirrored_x, text.mirrored_y);
+        AddLocalBoxM(box, cs, sn, ax, ay, cursor + sx0, cursor + w + sx1, baseline,
+                     y0 - baseline, y1 - baseline, back, flip);
     }
     return box;
 }
